@@ -532,7 +532,10 @@ async function viaCapabilityInvoke(url, method, body) {
           : await contextForAgent(input, request);
       return { ok: true, value };
     } catch (error) {
-      return { ok: false, error: { code: error.code ?? "KNOWLEDGE_FAILED", message: String(error.message ?? error) } };
+      return {
+        ok: false,
+        error: { code: error.code ?? "KNOWLEDGE_FAILED", message: String(error.message ?? error) },
+      };
     }
   }
   const outcome = await host("capability.invoke", { name: capability, input, idempotencyKey });

@@ -233,7 +233,8 @@ export const KNOWLEDGE_FUNCTIONS = [
     name: "knowledge:apply",
     kind: "mutation",
     access: "internal",
-    description: "Applies one knowledge operation atomically; only eve's knowledge actions call it.",
+    description:
+      "Applies one knowledge operation atomically; only eve's knowledge actions call it.",
     args: { type: "object" },
   },
   {

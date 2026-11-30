@@ -365,17 +365,17 @@ current until a person with authority resolves it: one claim is kept and confirm
 Connected applications call these as AppBoundry connected actions (`connection: { actor: "assertion", requires }`), for
 a verified person:
 
-| Function              | Requires               | What it does                                                                          |
-| --------------------- | ---------------------- | ------------------------------------------------------------------------------------- |
-| `knowledge:record`    | `knowledge.contribute` | records an observed or asserted claim; returns it and the current claims it conflicts with |
-| `knowledge:dispute`   | `knowledge.contribute` | marks an active claim disputed, with a reason                                          |
-| `knowledge:retract`   | `knowledge.contribute` | retracts a claim; only its contributor may                                             |
-| `knowledge:confirm`   | `knowledge.confirm`    | confirms a current claim; an inference only with `acceptInference: true`             |
-| `knowledge:supersede` | `knowledge.confirm`    | replaces a current claim with a new, confirmed value                                  |
-| `knowledge:resolve`   | `knowledge.confirm`    | keeps one claim of a conflict, confirmed, and supersedes the others                   |
+| Function              | Requires               | What it does                                                                                                                  |
+| --------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `knowledge:record`    | `knowledge.contribute` | records an observed or asserted claim; returns it and the current claims it conflicts with                                    |
+| `knowledge:dispute`   | `knowledge.contribute` | marks an active claim disputed, with a reason                                                                                 |
+| `knowledge:retract`   | `knowledge.contribute` | retracts a claim; only its contributor may                                                                                    |
+| `knowledge:confirm`   | `knowledge.confirm`    | confirms a current claim; an inference only with `acceptInference: true`                                                      |
+| `knowledge:supersede` | `knowledge.confirm`    | replaces a current claim with a new, confirmed value                                                                          |
+| `knowledge:resolve`   | `knowledge.confirm`    | keeps one claim of a conflict, confirmed, and supersedes the others                                                           |
 | `knowledge:claims`    | `knowledge.read`       | lists claims by subject, attribute, referenced subject, application, person, basis or status; `current: true`, or `at` a time |
-| `knowledge:history`   | `knowledge.read`       | a claim, its events, and the current claims that disagree with it                     |
-| `knowledge:context`   | `knowledge.read`       | the bounded projection below                                                          |
+| `knowledge:history`   | `knowledge.read`       | a claim, its events, and the current claims that disagree with it                                                             |
+| `knowledge:context`   | `knowledge.read`       | the bounded projection below                                                                                                  |
 
 **Authority is AuthBoundry's and the operator's, never the model's.** A required capability must be one the calling
 application's connection contributes, and AuthBoundry must allow it for that person when the call is made. These are
