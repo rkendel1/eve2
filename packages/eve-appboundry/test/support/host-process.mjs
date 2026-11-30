@@ -13,6 +13,8 @@ const host = await ArtifactHost.open({
   stateDir: config.state,
   jobIntervalMs: 0,
   agentIdleMs: config.agentIdleMs,
+  ...(config.agentResumeMs !== undefined ? { agentResumeMs: config.agentResumeMs } : {}),
+  ...(config.limits ? { limits: config.limits } : {}),
   modelBinding: config.modelBinding,
   capabilityBindings: config.capabilityBindings,
   ...(config.authority ? { authority: config.authority } : {}),
@@ -49,6 +51,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
   } else if (command.op === "outbound") {
     say({ id: command.id, value: await host.outbound() });
+  } else if (command.op === "memory") {
+    say({ id: command.id, value: process.memoryUsage() });
+  } else if (command.op === "obligations") {
+    say({ id: command.id, value: await host.agentObligations() });
   } else if (command.op === "status") {
     say({ id: command.id, status: (await host.status()).runtime.guests });
   } else if (command.op === "close") {

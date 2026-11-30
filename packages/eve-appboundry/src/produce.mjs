@@ -106,7 +106,7 @@ function agentTools(compiled, keep) {
   });
 }
 
-export const VERIFIED_EVE_TOOLS = new Set(["ask_question", "no_reply"]);
+export const VERIFIED_EVE_TOOLS = new Set(["ask_question", "no_reply", "agent"]);
 
 const SANDBOX = "it works in the agent's sandbox, and AppBoundry provides none";
 const EVE_TOOL_NEEDS = {
@@ -120,8 +120,6 @@ const EVE_TOOL_NEEDS = {
     "it fetches from the network, and AppBoundry gives an artifact no network (other systems are reached through capabilities@1)",
   web_search:
     "it is a provider tool that runs inside the model provider's call, and model@1 does not run provider tools",
-  agent:
-    "it runs each call as a child session task, which this host does not keep durably (roadmap D5); not verified on AppBoundry",
   sleep: "it waits on the Workflow runtime, which the guest does not carry",
 };
 
@@ -149,6 +147,16 @@ function toolProblems(tool, report, manifestTools) {
     );
   }
   for (const name of tool.eveTools) {
+    if (
+      name === "agent" &&
+      tool.tool !== "agent" &&
+      !manifestTools.some((t) => t.name === "agent")
+    ) {
+      problems.push(
+        "it starts eve agent tasks, and the agent declares no agent tool, which makes the artifact keep its tasks' work durable (agents@2)",
+      );
+      continue;
+    }
     if (!VERIFIED_EVE_TOOLS.has(name)) {
       problems.push(
         EVE_TOOL_NEEDS[name] ??
@@ -215,6 +223,7 @@ export async function produce({ appRoot: appRootInput, engine: enginePath, out: 
       `the keep list has no module for these tools: ${missingTools.map((t) => t.tool).join(", ")}`,
     );
   const toolModules = Object.fromEntries(tools.filter((t) => t.path).map((t) => [t.tool, t.path]));
+  const durableWork = tools.some((t) => t.tool === "agent");
   const bundled = await bundleGuest({
     compiled,
     keep,
@@ -223,6 +232,7 @@ export async function produce({ appRoot: appRootInput, engine: enginePath, out: 
     application: {
       id: declaration.application.id,
       producer: `${producer.name}/${producer.version}`,
+      durableWork,
     },
   });
   const { report } = bundled;
@@ -288,6 +298,7 @@ export async function produce({ appRoot: appRootInput, engine: enginePath, out: 
     program,
     requires: declaration.requires,
     omitted,
+    durableWork,
   });
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
   const secrets = [

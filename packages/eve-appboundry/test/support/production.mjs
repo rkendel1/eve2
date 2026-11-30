@@ -328,6 +328,8 @@ export function hostProcess({ artifact, state, agentIdleMs = 60_000, ...rest }) 
       return answer.value;
     },
     outbound: async () => (await send({ op: "outbound" })).value,
+    obligations: async () => (await send({ op: "obligations" })).value,
+    memory: async () => (await send({ op: "memory" })).value,
     status: async () => (await send({ op: "status" })).status,
     close: async () => (await send({ op: "close" }), exited),
     kill: () => (child.kill("SIGKILL"), exited),
@@ -346,6 +348,17 @@ export async function sessionState(state) {
     sessions: Object.fromEntries(sessions.map((doc) => [doc.sessionId, doc])),
     lineCount: (sessionId) => lines.filter((line) => line.sessionId === sessionId).length,
     byLane: (lane) => sessions.filter((doc) => doc.lane === lane),
+    remove: (doc) =>
+      opened.db.transaction({
+        operations: [
+          { collection: AGENT_SESSIONS_COLLECTION, id: doc.id, ifVersion: doc.__version },
+        ],
+      }),
+    lines: (sessionId) =>
+      lines
+        .filter((line) => line.sessionId === sessionId)
+        .sort((a, b) => a.index - b.index)
+        .map((line) => JSON.parse(line.line)),
     write: (doc, value) =>
       opened.db.transaction({
         operations: [

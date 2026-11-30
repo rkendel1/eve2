@@ -96,6 +96,7 @@ async function deliver(request, act) {
       "the delivery's result",
     );
     await within(eve.idle(), request.idleMs ?? 120_000, "eve's idle");
+    await settle();
     return { ...summary(result), modelReferences: references.splice(0), ...(start && { start }) };
   } catch (error) {
     const lines = await sessionLines(eve, accepted.sessionId);
@@ -106,6 +107,28 @@ async function deliver(request, act) {
       { stack: error?.stack },
     );
   }
+}
+
+const settle = async () => {
+  if (__EVE_APPLICATION__.durableWork && protocol() === "appboundry")
+    await host("agents.settle", {});
+};
+
+async function resume(request) {
+  const connection = { application: request.application, conversation: request.conversation };
+  const eve = await eveFor(true, request.models, connection);
+  const { refused, restored } = await eve.restoration;
+  if (refused.length > 0) {
+    throw Object.assign(
+      new Error(
+        `${request.application} conversation "${request.conversation}" has a stored session this eve cannot restore (${refused.map((r) => `${r.sessionId}: ${r.reason}`).join("; ")}); its record is left as it was, and its work is not continued.`,
+      ),
+      { code: "SESSION_UNRESTORABLE" },
+    );
+  }
+  await within(eve.idle(), request.idleMs ?? 540_000, "eve's idle");
+  await settle();
+  return { resumed: true, restored: restored.length, modelReferences: references.splice(0) };
 }
 
 const send = (request) =>
@@ -231,6 +254,28 @@ const authOf = (invocation, application) => {
     : null;
 };
 
+function lane(args, invocation) {
+  const application = invocation.connection?.application;
+  if (typeof application !== "string" || !application) {
+    throw Object.assign(new Error("this delivery comes from no connected application"), {
+      code: "FORBIDDEN",
+    });
+  }
+  const prefix = `${application}.`;
+  if (typeof args.session !== "string" || !args.session.startsWith(prefix)) {
+    throw Object.assign(new Error(`session must be "${prefix}<conversation>" (yours)`), {
+      code: "INVALID_ARGUMENT",
+    });
+  }
+  return {
+    application,
+    conversation: args.session.slice(prefix.length),
+    durable: true,
+    models: "generate",
+    scoped: true,
+  };
+}
+
 function delivery(args, invocation) {
   const application = invocation.connection?.application;
   if (typeof application !== "string" || !application) {
@@ -274,6 +319,19 @@ serve({
           answers: Array.isArray(args.answers) ? args.answers : [],
         }),
     },
+    ...(__EVE_APPLICATION__.durableWork && {
+      "eve:cancel": {
+        kind: "action",
+        handler: (args, invocation) =>
+          deliver(delivery(args, invocation), (conversation) =>
+            conversation.cancel({ auth: authOf(invocation, invocation.connection.application) }),
+          ),
+      },
+      "eve:resume": {
+        kind: "action",
+        handler: (args, invocation) => resume(lane(args, invocation)),
+      },
+    }),
   },
   kinds: { send, answer, restore, context: contextTests, probe, fetch: fetchElsewhere },
 });
