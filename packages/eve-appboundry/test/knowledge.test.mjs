@@ -174,11 +174,14 @@ describe(
       assert.equal(history.claim.basis, "observed");
       assert.equal(history.claim.established, true);
       assert.deepEqual(
-        history.events.map((e) => e.type),
+        history.events.filter((e) => e.type !== "change").map((e) => e.type),
         ["recorded", "confirmed"],
       );
-      assert.equal(history.events[1].by.actor.id, "user:bob");
-      assert.equal(history.events[1].reason, "Salesforce is the system of record");
+      assert.equal(history.events.filter((e) => e.type !== "change")[1].by.actor.id, "user:bob");
+      assert.equal(
+        history.events.filter((e) => e.type !== "change")[1].reason,
+        "Salesforce is the system of record",
+      );
     });
 
     it("confirms only for a person with authority, through an application that contributes it", async () => {
@@ -203,7 +206,7 @@ describe(
       );
       assert.equal(before.claim.established, false);
       assert.deepEqual(
-        before.events.map((e) => e.type),
+        before.events.filter((e) => e.type !== "change").map((e) => e.type),
         ["recorded"],
         "a refused confirmation changes nothing",
       );
@@ -268,7 +271,7 @@ describe(
       assert.equal(loser.claim.status, "superseded");
       assert.equal(loser.claim.supersededBy, fromPlanner.claim);
       assert.deepEqual(
-        loser.events.map((e) => e.type),
+        loser.events.filter((e) => e.type !== "change").map((e) => e.type),
         ["recorded", "superseded"],
       );
       const after = ok(
@@ -369,7 +372,7 @@ describe(
       );
       assert.equal(history.claim.status, "retracted");
       assert.deepEqual(
-        history.events.map((e) => e.type),
+        history.events.filter((e) => e.type !== "change").map((e) => e.type),
         ["recorded", "disputed", "retracted"],
       );
       const after = ok(
@@ -480,7 +483,7 @@ describe(
       for (const r of [confirm, dispute].filter((r) => !r.ok))
         assert.match(JSON.stringify(r.error), /CONFLICT|only an active claim/);
       assert.equal(
-        history.events.length,
+        history.events.filter((e) => e.type !== "change").length,
         1 + applied,
         "every applied change is on the record, and nothing else",
       );
@@ -730,7 +733,7 @@ describe(
       );
       assert.equal(history.claim.established, true);
       assert.deepEqual(
-        history.events.map((e) => e.type),
+        history.events.filter((e) => e.type !== "change").map((e) => e.type),
         ["recorded", "resolved"],
       );
       const loser = ok(
