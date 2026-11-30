@@ -292,7 +292,9 @@ export function hostProcess({ artifact, state, agentIdleMs = 60_000, ...rest }) 
   const waiting = new Map();
   const messages = [];
   let opened;
-  const ready = new Promise((resolve) => (opened = resolve));
+  let failed;
+  let isOpen = false;
+  const ready = new Promise((resolve, reject) => ((opened = resolve), (failed = reject)));
   let buffer = "";
   child.stdout.on("data", (chunk) => {
     buffer += chunk;
@@ -300,7 +302,7 @@ export function hostProcess({ artifact, state, agentIdleMs = 60_000, ...rest }) 
       const message = JSON.parse(buffer.slice(0, i));
       buffer = buffer.slice(i + 1);
       messages.push(message);
-      if (message.opened) opened(message);
+      if (message.opened) ((isOpen = true), opened(message));
       if (message.id !== undefined) {
         waiting.get(message.id)?.(message);
         waiting.delete(message.id);
@@ -310,6 +312,18 @@ export function hostProcess({ artifact, state, agentIdleMs = 60_000, ...rest }) 
   const exited = new Promise((resolve) =>
     child.on("exit", (code, signal) => resolve({ code, signal })),
   );
+  void exited.then(({ code, signal }) => {
+    const error = new Error(`the host process exited (${signal ?? code})`);
+    if (!isOpen) failed(error);
+    for (const [id, waiter] of waiting) {
+      waiter({
+        id,
+        result: { ok: false, error: { code: "HOST_EXITED", message: error.message } },
+        error,
+      });
+      waiting.delete(id);
+    }
+  });
   let next = 0;
   const send = (command) =>
     new Promise((resolve) => {
