@@ -86,6 +86,213 @@ export const functionsFor = (durableWork) => [
     : []),
 ];
 
+export const KNOWLEDGE = {
+  claims: "knowledge_claims",
+  events: "knowledge_events",
+  contribute: "knowledge.contribute",
+  confirm: "knowledge.confirm",
+  read: "knowledge.read",
+};
+
+const object = (properties, required = []) => ({
+  type: "object",
+  additionalProperties: false,
+  required,
+  properties,
+});
+const person = {
+  assertion: {
+    type: "string",
+    description:
+      "The calling application's signed assertion of the person (ES256 JWT); the host verifies and removes it",
+  },
+};
+const claimValue = {
+  subject: { type: "string", description: "<type>:<key>, for example project:atlas" },
+  attribute: { type: "string", description: "What is said of the subject, for example owner" },
+  value: { description: "The value: JSON, or another subject (<type>:<key>)" },
+  cardinality: { type: "string", enum: ["one", "many"] },
+  validFrom: { type: "string", description: "When it became true (ISO 8601)" },
+  validTo: { type: "string", description: "When it stopped being true (ISO 8601)" },
+  source: {
+    type: "object",
+    description: "Where it comes from: { kind?, ref?, note? }",
+  },
+  links: { type: "array", items: { type: "string" } },
+  reason: { type: "string" },
+  key: {
+    type: "string",
+    description: "An idempotency key: a repeated call with the same key returns the first result",
+  },
+};
+const knowledgeAction = (name, description, args, requires) => ({
+  name,
+  kind: "action",
+  access: DELIVER_PERMISSION,
+  description,
+  args: object({ ...person, ...args.properties }, args.required),
+  connection: { actor: "assertion", requires },
+});
+
+export const KNOWLEDGE_FUNCTIONS = [
+  knowledgeAction(
+    "knowledge:record",
+    "Records a claim about the organization, with where it comes from: observed by the application or asserted by its person. It is not established until a person with authority confirms it.",
+    {
+      properties: { ...claimValue, basis: { type: "string", enum: ["observed", "asserted"] } },
+      required: ["subject", "attribute", "value"],
+    },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "knowledge:confirm",
+    "Confirms a current claim, as a person with authority to confirm organizational knowledge.",
+    {
+      properties: {
+        claim: { type: "string" },
+        reason: { type: "string" },
+        acceptInference: { type: "boolean" },
+        key: claimValue.key,
+      },
+      required: ["claim"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "knowledge:dispute",
+    "Disputes an active claim, giving the reason. The claim stays visible, as disputed.",
+    {
+      properties: { claim: { type: "string" }, reason: { type: "string" }, key: claimValue.key },
+      required: ["claim", "reason"],
+    },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "knowledge:retract",
+    "Retracts a claim its own contributor no longer stands by. Its history is kept.",
+    {
+      properties: { claim: { type: "string" }, reason: { type: "string" }, key: claimValue.key },
+      required: ["claim"],
+    },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "knowledge:supersede",
+    "Replaces a current claim with a new value, as a person with authority to confirm. The old claim is kept, superseded.",
+    {
+      properties: { claim: { type: "string" }, ...claimValue },
+      required: ["claim", "value"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "knowledge:resolve",
+    "Resolves a disagreement: keeps one current claim, confirmed, and supersedes the claims that disagree with it.",
+    {
+      properties: { keep: { type: "string" }, reason: { type: "string" }, key: claimValue.key },
+      required: ["keep", "reason"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "knowledge:claims",
+    "Lists claims by subject, attribute, referenced subject, application, person, basis or status; current ones only, or as of a time.",
+    {
+      properties: {
+        subject: { type: "string" },
+        attribute: { type: "string" },
+        valueRef: { type: "string" },
+        application: { type: "string" },
+        actor: { type: "string" },
+        basis: { type: "string" },
+        status: { type: "string" },
+        current: { type: "boolean" },
+        at: { type: "string" },
+        limit: { type: "integer" },
+      },
+      required: [],
+    },
+    [KNOWLEDGE.read],
+  ),
+  knowledgeAction(
+    "knowledge:history",
+    "Shows a claim, every change to it, and the current claims that disagree with it.",
+    { properties: { claim: { type: "string" } }, required: ["claim"] },
+    [KNOWLEDGE.read],
+  ),
+  knowledgeAction(
+    "knowledge:context",
+    "Projects what is currently known about some subjects, bounded, each fact labelled established, unconfirmed, inferred or disputed, with its claim id; disagreements are listed.",
+    {
+      properties: { subjects: { type: "array", items: { type: "string" } } },
+      required: ["subjects"],
+    },
+    [KNOWLEDGE.read],
+  ),
+  {
+    name: "knowledge:apply",
+    kind: "mutation",
+    access: "internal",
+    description: "Applies one knowledge operation atomically; only eve's knowledge actions call it.",
+    args: { type: "object" },
+  },
+  {
+    name: "knowledge:read",
+    kind: "query",
+    access: "internal",
+    description: "Reads organizational knowledge; only eve's knowledge actions call it.",
+    args: { type: "object" },
+  },
+];
+
+const KNOWLEDGE_COLLECTIONS = [
+  {
+    name: KNOWLEDGE.claims,
+    schema: {
+      type: "object",
+      required: ["schema", "subject", "attribute", "basis", "status", "provenance", "recordedAt"],
+      properties: {
+        schema: { type: "integer" },
+        subject: { type: "string" },
+        attribute: { type: "string" },
+        value: {},
+        valueRef: { type: ["string", "null"] },
+        cardinality: { type: "string" },
+        basis: { type: "string" },
+        status: { type: "string" },
+        confirmation: { type: ["object", "null"] },
+        provenance: { type: "object" },
+        confidence: { type: ["number", "null"] },
+        scope: { type: "string" },
+        validFrom: { type: ["string", "null"] },
+        validTo: { type: ["string", "null"] },
+        recordedAt: { type: "string" },
+        changedAt: { type: "string" },
+        supersedes: { type: ["string", "null"] },
+        supersededBy: { type: ["string", "null"] },
+        supersededAt: { type: ["string", "null"] },
+        links: { type: "array" },
+      },
+    },
+  },
+  {
+    name: KNOWLEDGE.events,
+    schema: {
+      type: "object",
+      required: ["schema", "claim", "type", "at", "by"],
+      properties: {
+        schema: { type: "integer" },
+        claim: { type: "string" },
+        type: { type: "string" },
+        at: { type: "string" },
+        by: { type: "object" },
+        reason: { type: ["string", "null"] },
+        related: { type: ["string", "null"] },
+      },
+    },
+  },
+];
+
 export const FUNCTIONS = functionsFor(false);
 
 export const interfacesFor = (requires, durableWork = false) => ({
@@ -120,13 +327,16 @@ export function artifactManifest({
       imports: [],
       program: { section: PROGRAM_SECTION, sha256: sha256(program), size: program.byteLength },
     },
-    functions: functionsFor(durableWork),
-    collections: [],
+    functions: [...functionsFor(durableWork), ...KNOWLEDGE_FUNCTIONS],
+    collections: KNOWLEDGE_COLLECTIONS,
     ...(requires.length ? { requires } : {}),
     identity: { roles: { member: [DELIVER_PERMISSION] }, devUsers: [], sessionTtlMs: 3_600_000 },
     services: {},
     permissions: {
-      collections: { read: [], write: [] },
+      collections: {
+        read: [KNOWLEDGE.claims, KNOWLEDGE.events],
+        write: [KNOWLEDGE.claims, KNOWLEDGE.events],
+      },
       services: [],
       network: "none",
       filesystem: "none",
