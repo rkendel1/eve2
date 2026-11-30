@@ -1,0 +1,15 @@
+{
+  "application": {
+    "id": "org-eve",
+    "name": "Organization eve",
+    "version": "1.0.0",
+    "description": "The organization's agent, which delegates to helper agents with eve's agent tool."
+  },
+  "requires": [
+    {
+      "name": "repo.changes.get",
+      "versions": "1",
+      "purpose": "Reads a prepared change"
+    }
+  ]
+}

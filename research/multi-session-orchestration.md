@@ -210,28 +210,62 @@ These are in-process crashes against an in-memory store, not OS kills.
 - A restored wait re-answers task tool calls (`task_wait`, `task_cancel`).
 - A refused parent's children are reported only by an unscoped restore.
 
-## AppBoundry handoff (separate PR, not implemented)
+## AppBoundry: durable children with `agents@2` (implemented)
 
-The code it builds on: `appboundry-host/src/sessions.ts` (`#inLane`, `laneOf`), the agents@1 lane lifecycle in `appboundry-host/src/agents*.ts`, and `ArtifactHost` release and restore.
+eve's `agent` tool now runs on AppBoundry. The host contract and the options it rejects are in AppBoundry's
+`docs/architecture/agent-work-obligations.md`.
 
-1. **The gap: background child execution in a lane.**
-   - A child runs in the parent lane's guest instance as a background turn. agents@1 sees only the delivery that is running (`eve:deliver`), so after it returns the host can release the lane as idle, or the host process can die, with the child's turn and the parent's recovery pending.
-   - Nothing restarts them until the next delivery to that lane.
-2. **The smallest host operation: `agents.keepLane { until: "settled" }`.**
-   - A guest-to-host request, made by eve's in-process host while a child turn or recovery is pending, plus a matching release.
-   - The host persists, per lane, that work is pending (a host-owned record keyed by the lane the host assigned) and does not release the lane while it is set.
-   - After a host restart, the host starts every lane with pending work, through the existing restore path that starts a lane's instance. The guest's `runtime.restore()` then restores the lane's sessions and re-attaches as above.
-   - The guest never names a lane. The host takes it from the instance's own lane.
-3. **Discovery after restart.** It needs no new index: children belong to the parent's lane by `sessions@1`'s first-write binding, and `readSessions(lane)` returns the lane's sessions.
-4. **Isolation.**
-   - `#inLane` already refuses any session of another lane (`FORBIDDEN`).
-   - A lane belongs to one application connection (S8: the lane starts with `<application>.`), so a child cannot reach another application's sessions, even by id.
-   - The pending-work record is keyed by the host's lane, so one lane cannot mark, discover or resume another's children.
-5. **At host restart, per child state:**
-   - **running:** the child's own open turn resumes in its restored session;
-   - **completed:** recovery reads the settled turn from the child's stream;
-   - **uncertain capability outcome:** reported, as in S7, and never resent.
-6. **The producer** keeps refusing the `agent` tool until the host declares the operation. Then the two-application suite verifies children under S8 connections.
+### Why not `agents.keepLane`
+
+A guest makes progress only while the host drives one of its invocations. A kept lane holds an instance that runs
+nothing, so it would not finish the work. It would also keep compute allocated and still need persistence to survive a
+restart.
+
+Per-child host records were rejected as well. They would duplicate eve's launch and child records, which the host
+cannot interpret, and the host could do only one thing with any of them: drive the lane.
+
+### The contract
+
+- **Obligation.** Before any invocation in a lane runs, the host records that the lane has unfinished work.
+- **Settle.** eve's guest calls `agents.settle` after `eve.idle()`. The host removes the obligation only if that
+  invocation returns.
+- **Resume.** An open obligation is resumed through `eve:resume`: after a failed or unsettled invocation, with backoff,
+  and at every host start. The host invokes it as the opening delivery's principal and verified actor, only while the
+  connection is active. `eve:resume` restores the lane's sessions with a scoped restore, so eve's own recovery
+  (re-attach, relaunch or explicit failure) does the rest.
+- **Cancel.** `eve:cancel` cancels a conversation's turn and the work it started, through eve's durable facts.
+- **Ownership.** The host owns only whether a lane has unfinished work. eve owns what that work is.
+- **Producer.** It builds the `agent` tool, declares `agents@2` with `eve:resume` and `eve:cancel` only for an agent
+  that has the tool, and keeps every other agent on `agents@1`. A host without `agents@2` refuses such an artifact at
+  load.
+
+### Verified on real host processes (SIGKILL)
+
+`packages/eve-appboundry/test/durable-children.test.mjs` covers each of these cases:
+
+- the obligation is registered, and two children run in one delivery;
+- death before any child exists;
+- death while the child's model call runs;
+- restore while the child still runs;
+- a child that finished before the death;
+- repeated deaths, with one child done and one pending;
+- a delivery that runs out of time: its lane is released, and the resume runs on a new instance;
+- a missing child record: explicit failure, no new child;
+- a child's interrupted capability call: reported as abandoned, never repeated;
+- cancellation: durable across a death;
+- a disconnected connection: its lanes wait, and resume on reconnect;
+- a revoked connection: its lanes are never resumed;
+- two applications' lanes resumed after one death.
+
+Each case asserts exactly one call settlement, one child and one delivery per helper, and every child model call
+accounted for.
+
+### Limits
+
+- **A cancel cannot preempt a running invocation.** `agents@1` runs one invocation per lane at a time, so
+  `eve:cancel` waits for a running delivery or resume in its lane.
+- **A child that waits for a person's input** is not relayed to the parent. The lane settles, since nothing is
+  running, and the parent's call stays pending until the child is answered.
 
 ## Follow-up inventory (not implemented here)
 

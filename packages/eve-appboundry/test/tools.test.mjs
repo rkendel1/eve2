@@ -96,7 +96,6 @@ describe(
       grep: [SANDBOX],
       web_fetch: [/node:dns/, /AppBoundry gives an artifact no network/],
       web_search: [/provider tool .* model@1 does not run provider tools/],
-      agent: [/child session task, which this host does not keep durably/],
       sleep: [/node:async_hooks, node:crypto, node:url, node:util/],
     };
     for (const [tool, reasons] of Object.entries(refusals)) {
@@ -108,8 +107,8 @@ describe(
       });
     }
 
-    it("builds ask_question and no_reply, the eve tools verified on AppBoundry's production host", () => {
-      for (const tool of ["ask_question", "no_reply"]) {
+    it("builds ask_question, no_reply and agent, the eve tools verified on AppBoundry's production host", () => {
+      for (const tool of ["ask_question", "no_reply", "agent"]) {
         assert.equal(results[tool].built, true, JSON.stringify(results[tool]));
         assert.ok(results[tool].tool.eveTools.length > 0);
       }

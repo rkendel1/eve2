@@ -29,7 +29,9 @@ const delivery = (extra, required) => ({
   },
 });
 
-export const FUNCTIONS = [
+const DURABLE = { resume: "eve:resume" };
+
+export const functionsFor = (durableWork) => [
   {
     name: "eve:deliver",
     kind: "action",
@@ -38,7 +40,7 @@ export const FUNCTIONS = [
       "Delivers a message to the agent in one application's conversation and returns the turn's result.",
     args: delivery({ message: { type: "string" } }, ["message"]),
     timeoutMs: 600_000,
-    agent: { session: "session", actor: "assertion" },
+    agent: { session: "session", actor: "assertion", ...(durableWork && DURABLE) },
   },
   {
     name: "eve:answer",
@@ -48,13 +50,44 @@ export const FUNCTIONS = [
       "Answers the agent's pending approvals or questions in one application's conversation.",
     args: delivery({ answers: { type: "array", items: { type: "object" } } }, ["answers"]),
     timeoutMs: 600_000,
-    agent: { session: "session", actor: "assertion" },
+    agent: { session: "session", actor: "assertion", ...(durableWork && DURABLE) },
   },
+  ...(durableWork
+    ? [
+        {
+          name: "eve:cancel",
+          kind: "action",
+          access: DELIVER_PERMISSION,
+          description:
+            "Cancels the agent's current turn in one application's conversation, with the work it started.",
+          args: delivery({}, []),
+          timeoutMs: 600_000,
+          agent: { session: "session", actor: "assertion", ...DURABLE },
+        },
+        {
+          name: "eve:resume",
+          kind: "action",
+          access: DELIVER_PERMISSION,
+          description:
+            "Continues the unfinished work of one conversation's session; the host calls it (agents@2).",
+          args: {
+            type: "object",
+            additionalProperties: false,
+            required: ["session"],
+            properties: { session: { type: "string" } },
+          },
+          timeoutMs: 600_000,
+          agent: { session: "session", ...DURABLE },
+        },
+      ]
+    : []),
 ];
 
-export const interfacesFor = (requires) => ({
+export const FUNCTIONS = functionsFor(false);
+
+export const interfacesFor = (requires, durableWork = false) => ({
   actions: 1,
-  agents: 1,
+  agents: durableWork ? 2 : 1,
   connections: 1,
   identity: 1,
   model: 1,
@@ -62,10 +95,18 @@ export const interfacesFor = (requires) => ({
   ...(requires.length ? { capabilities: 1 } : {}),
 });
 
-export function artifactManifest({ application, producer, module, program, requires, omitted }) {
+export function artifactManifest({
+  application,
+  producer,
+  module,
+  program,
+  requires,
+  omitted,
+  durableWork = false,
+}) {
   return {
     format: ARTIFACT_FORMAT,
-    runtime: { abi: GUEST_ABI, interfaces: interfacesFor(requires) },
+    runtime: { abi: GUEST_ABI, interfaces: interfacesFor(requires, durableWork) },
     producer,
     application,
     module: {
@@ -75,7 +116,7 @@ export function artifactManifest({ application, producer, module, program, requi
       imports: [],
       program: { section: PROGRAM_SECTION, sha256: sha256(program), size: program.byteLength },
     },
-    functions: FUNCTIONS,
+    functions: functionsFor(durableWork),
     collections: [],
     ...(requires.length ? { requires } : {}),
     identity: { roles: { member: [DELIVER_PERMISSION] }, devUsers: [], sessionTtlMs: 3_600_000 },
