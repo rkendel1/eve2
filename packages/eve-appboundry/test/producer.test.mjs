@@ -147,6 +147,12 @@ describe("producing the organization's agent", { skip: needsEngine, timeout: 600
         ["knowledge:resolve", "action", "eve.deliver", ["knowledge.confirm"]],
         ["knowledge:claims", "action", "eve.deliver", ["knowledge.read"]],
         ["knowledge:history", "action", "eve.deliver", ["knowledge.read"]],
+        ["knowledge:revalidate", "action", "eve.deliver", ["knowledge.confirm"]],
+        ["knowledge:acknowledge", "action", "eve.deliver", ["knowledge.contribute"]],
+        ["knowledge:decide", "action", "eve.deliver", ["knowledge.confirm"]],
+        ["knowledge:assessments", "action", "eve.deliver", ["knowledge.read"]],
+        ["knowledge:assessment", "action", "eve.deliver", ["knowledge.read"]],
+        ["knowledge:changes", "action", "eve.deliver", ["knowledge.read"]],
         ["knowledge:context", "action", "eve.deliver", ["knowledge.read"]],
         ["knowledge:apply", "mutation", "internal", null],
         ["knowledge:read", "query", "internal", null],
@@ -154,7 +160,7 @@ describe("producing the organization's agent", { skip: needsEngine, timeout: 600
     );
     assert.deepEqual(
       manifest.collections.map((c) => c.name),
-      ["knowledge_claims", "knowledge_events"],
+      ["knowledge_claims", "knowledge_events", "knowledge_assessments"],
     );
     assert.ok(
       manifest.omitted.some((line) =>

@@ -5,7 +5,7 @@ import { GenerateLanguageModel } from "./generate-model.js";
 import { createEveHost } from "eve/experimental/host";
 import { ContextContainer, contextStorage } from "#context/container.js";
 import { loadAgent } from "./agent.js";
-import { knowledgeFunctions } from "./knowledge.js";
+import { knowledgeFunctions, withChanges } from "./knowledge.js";
 
 const references = [];
 const storeOn = (prefix) => ({
@@ -341,8 +341,11 @@ serve({
   functions: {
     "eve:deliver": {
       kind: "action",
-      handler: (args, invocation) =>
-        send({ ...delivery(args, invocation), message: String(args.message ?? "") }),
+      handler: async (args, invocation) =>
+        send({
+          ...delivery(args, invocation),
+          message: await withChanges(String(args.message ?? ""), args.subjects, invocation),
+        }),
     },
     "eve:answer": {
       kind: "action",

@@ -1,4 +1,5 @@
 import { host } from "./abg.js";
+import { ASSESSMENTS, OPEN_STATUSES, assessmentSummary, changeText, makeImpact } from "./impact.js";
 
 export const CLAIMS = "knowledge_claims";
 export const EVENTS = "knowledge_events";
@@ -134,9 +135,13 @@ async function event(claim, type, by, extra = {}) {
       by,
       reason: extra.reason ?? null,
       related: extra.related ?? null,
+      change: extra.change ?? null,
+      assessment: extra.assessment ?? null,
     },
   });
 }
+
+const isCurrent = (claim) => CURRENT.has(claim.status) && validAt(claim, now());
 
 async function claimsAbout(subject, attribute) {
   const { records } = await host("db.query", {
@@ -172,6 +177,24 @@ async function conflictsOf(claim) {
         !same(other.value, claim.value),
     )
     .sort(byRecorded);
+}
+
+let impactOf;
+const impact = () => (impactOf ??= makeImpact({ claimsAbout, isCurrent, readable }));
+
+async function changed(kind, claimId, by, ctx, options = {}) {
+  const assessed = options.assess === false ? null : await impact().assess({ kind, ...ctx }, by);
+  await event(claimId, "change", by, {
+    change: {
+      kind,
+      previous: ctx.previous?.id ?? null,
+      next: ctx.next?.id ?? null,
+      effectiveAt: ctx.next?.validFrom ?? null,
+      observedAt: now(),
+    },
+    assessment: assessed?.id ?? null,
+  });
+  return { kind, assessment: assessed?.id ?? null, superseded: assessed?.superseded ?? [] };
 }
 
 async function insertClaim(input, basis, by, extra = {}) {
@@ -228,6 +251,26 @@ const apply = {
       confidence === null || (typeof confidence === "number" && confidence >= 0 && confidence <= 1),
       "confidence is a number from 0 to 1",
     );
+    const repeated = (await claimsAbout(input.subject, input.attribute)).find(
+      (c) => isCurrent(c) && same(c.value, input.value),
+    );
+    if (repeated) {
+      await event(
+        repeated.id,
+        "corroborated",
+        { application: by.application, actor: by.actor },
+        {
+          reason: text(args.reason, "reason"),
+          change: { kind: "corroboration", basis, source: sourceOf(args.source) },
+        },
+      );
+      return {
+        claim: repeated.id,
+        conflicts: [],
+        corroborated: true,
+        change: { kind: "corroboration", assessment: null },
+      };
+    }
     const claim = await insertClaim(
       input,
       basis,
@@ -247,7 +290,15 @@ const apply = {
         { application: by.application, actor: by.actor },
         { related: other.id },
       );
-    return { claim: claim.id, conflicts: conflicts.map((c) => c.id) };
+    const previous = conflicts.find(established) ?? conflicts[0] ?? null;
+    const changeOutcome = await changed(
+      conflicts.length ? "proposed-change" : "observation",
+      claim.id,
+      { application: by.application, actor: by.actor },
+      { subject: claim.subject, attribute: claim.attribute, previous, next: claim, conflicts },
+      { assess: conflicts.length > 0 },
+    );
+    return { claim: claim.id, conflicts: conflicts.map((c) => c.id), change: changeOutcome };
   },
 
   async confirm(args, by) {
@@ -267,6 +318,19 @@ const apply = {
       "confirmed",
       { application: by.application, actor: by.actor },
       { reason: text(args.reason, "reason") },
+    );
+    await changed(
+      "confirmation",
+      claim.id,
+      { application: by.application, actor: by.actor },
+      {
+        subject: claim.subject,
+        attribute: claim.attribute,
+        previous: null,
+        next: claim,
+        conflicts: [],
+      },
+      { assess: false },
     );
     return { claim: claim.id, status: "active", confirmation };
   },
@@ -303,7 +367,19 @@ const apply = {
       { application: by.application, actor: by.actor },
       { reason: text(args.reason, "reason") },
     );
-    return { claim: claim.id, status: "retracted" };
+    const changeOutcome = await changed(
+      "retraction",
+      claim.id,
+      { application: by.application, actor: by.actor },
+      {
+        subject: claim.subject,
+        attribute: claim.attribute,
+        previous: { ...claim, status: "retracted" },
+        next: null,
+        conflicts: [],
+      },
+    );
+    return { claim: claim.id, status: "retracted", change: changeOutcome };
   },
 
   async supersede(args, by) {
@@ -342,7 +418,21 @@ const apply = {
       { application: by.application, actor: by.actor },
       { related: next.id, reason: text(args.reason, "reason") },
     );
-    return { claim: next.id, superseded: old.id };
+    const correction =
+      old.provenance.application === by.application && old.provenance.actor?.id === by.actor?.id;
+    const changeOutcome = await changed(
+      correction ? "correction" : "change",
+      next.id,
+      { application: by.application, actor: by.actor },
+      {
+        subject: next.subject,
+        attribute: next.attribute,
+        previous: { ...old, status: "superseded" },
+        next,
+        conflicts: [],
+      },
+    );
+    return { claim: next.id, superseded: old.id, change: changeOutcome };
   },
 
   async resolve(args, by) {
@@ -367,9 +457,145 @@ const apply = {
         { related: keep.id, reason },
       );
     }
-    return { claim: keep.id, superseded: losing.map((c) => c.id) };
+    const changeOutcome = await changed(
+      "resolution",
+      keep.id,
+      { application: by.application, actor: by.actor },
+      {
+        subject: keep.subject,
+        attribute: keep.attribute,
+        previous: losing[0] ? { ...losing[0], status: "superseded" } : null,
+        next: { ...keep, confirmation },
+        conflicts: [],
+      },
+      { assess: args.assess !== false && losing.length > 0 },
+    );
+    return { claim: keep.id, superseded: losing.map((c) => c.id), change: changeOutcome };
+  },
+
+  async revalidate(args, by) {
+    need(
+      /^[a-z][a-z0-9.-]{0,100}$/.test(String(args.application ?? "")),
+      "application names a connected application",
+    );
+    const reason = text(args.reason, "reason");
+    need(reason, "a revalidation gives its reason, for example that the application was revoked");
+    const assessed = await impact().revalidation(args.application, reason, {
+      application: by.application,
+      actor: by.actor,
+    });
+    return { assessment: assessed.id, claims: assessed.claims, superseded: assessed.superseded };
+  },
+
+  async acknowledge(args, by) {
+    const assessment = await loadAssessment(args.assessment);
+    const outcome = args.outcome ?? "acknowledge";
+    need(
+      outcome === "acknowledge" || outcome === "request-evidence",
+      'outcome is "acknowledge" or "request-evidence"',
+    );
+    need(
+      OPEN_STATUSES.has(assessment.status),
+      `assessment ${assessment.id} is ${assessment.status}; only an open one is reviewed`,
+    );
+    const reason = text(args.reason, "reason");
+    need(outcome !== "request-evidence" || reason, "a request for evidence says what is needed");
+    const review = { outcome, by, at: now(), reason };
+    await host("db.patch", {
+      collection: ASSESSMENTS,
+      key: assessment.id,
+      fields: { status: "reviewed", reviews: [...assessment.reviews, review], changedAt: now() },
+    });
+    await event(triggerClaim(assessment), `assessment.${outcome}`, by, {
+      reason,
+      assessment: assessment.id,
+    });
+    return { assessment: assessment.id, status: "reviewed", review };
+  },
+
+  async decide(args, by) {
+    const assessment = await loadAssessment(args.assessment);
+    const outcome = args.outcome;
+    need(
+      ["confirm", "reject", "resolve"].includes(outcome),
+      'outcome is "confirm", "reject" or "resolve"',
+    );
+    need(
+      OPEN_STATUSES.has(assessment.status),
+      `assessment ${assessment.id} is ${assessment.status}; only an open one is decided`,
+    );
+    const reason = text(args.reason, "reason");
+    need(reason, "a decision gives its reason");
+    const decision = { outcome, by, at: now(), reason, keep: null };
+    await host("db.patch", {
+      collection: ASSESSMENTS,
+      key: assessment.id,
+      fields: { status: "resolved", decision, changedAt: now() },
+    });
+    const next = assessment.trigger.next?.claim;
+    if (outcome === "confirm") {
+      need(next, "this assessment has no changed claim to confirm");
+      const claim = await load(next);
+      const conflicts = await conflictsOf(claim);
+      if (conflicts.length) await apply.resolve({ keep: next, reason, assess: false }, by);
+      else if (!established(claim))
+        await apply.confirm(
+          { claim: next, reason, acceptInference: args.acceptInference === true },
+          by,
+        );
+      decision.keep = next;
+    }
+    if (outcome === "resolve") {
+      const candidates = [
+        next,
+        assessment.trigger.previous?.claim,
+        ...assessment.conflicts.flatMap((c) => c.claims),
+      ].filter(Boolean);
+      need(
+        candidates.includes(args.keep),
+        `keep names one of the claims this assessment is about (${[...new Set(candidates)].join(", ")})`,
+      );
+      await apply.resolve({ keep: args.keep, reason, assess: false }, by);
+      decision.keep = args.keep;
+    }
+    if (decision.keep)
+      await host("db.patch", { collection: ASSESSMENTS, key: assessment.id, fields: { decision } });
+    await event(triggerClaim(assessment), `assessment.${outcome}`, by, {
+      reason,
+      assessment: assessment.id,
+      related: decision.keep,
+    });
+    return { assessment: assessment.id, status: "resolved", decision };
   },
 };
+
+const triggerClaim = (assessment) =>
+  assessment.trigger.next?.claim ?? assessment.trigger.previous?.claim ?? assessment.id;
+
+async function loadAssessment(id) {
+  need(typeof id === "string" && id.length > 0, "assessment names an assessment id");
+  const found = await host("db.get", { collection: ASSESSMENTS, key: id });
+  if (!found) throw refuse("NOT_FOUND", `knowledge: no assessment ${id}`);
+  if (found.schema !== 1 || !found.trigger || !Array.isArray(found.reviews))
+    throw refuse("DATA_LOSS", `knowledge: assessment ${id} is unreadable; it is left as it is`);
+  return found;
+}
+
+async function assessmentsAbout(subjects, statuses) {
+  const { records } = await host("db.query", { collection: ASSESSMENTS, request: { limit: SCAN } });
+  const touches = (a) =>
+    !subjects ||
+    subjects.includes(a.trigger.subject) ||
+    a.affected.some((x) => subjects.includes(x.subject)) ||
+    a.findings.some((f) => subjects.includes(f.subject));
+  return records
+    .filter(
+      (a) => a.schema === 1 && a.trigger && (!statuses || statuses.has(a.status)) && touches(a),
+    )
+    .sort((a, b) =>
+      a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1,
+    );
+}
 
 function summary(claim) {
   return {
@@ -525,6 +751,66 @@ const read = {
   },
 };
 
+Object.assign(read, {
+  async assessments(args) {
+    const limit = Math.min(Number(args.limit ?? 20), 50);
+    need(Number.isInteger(limit) && limit > 0, "limit is 1-50");
+    const subjects = args.subject === undefined ? null : [args.subject];
+    const statuses = args.status === undefined ? null : new Set([args.status]);
+    const found = await assessmentsAbout(subjects, statuses);
+    return {
+      assessments: found.slice(0, limit).map(assessmentSummary),
+      truncated: found.length > limit,
+    };
+  },
+
+  async assessment(args) {
+    const assessment = await loadAssessment(args.assessment);
+    const { records } = await host("db.query", {
+      collection: EVENTS,
+      request: { where: [{ field: "assessment", eq: assessment.id }], limit: 200 },
+    });
+    const history = records
+      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1))
+      .map((e) => ({
+        type: e.type,
+        at: e.at,
+        by: e.by,
+        reason: e.reason ?? null,
+        claim: e.claim,
+        change: e.change ?? null,
+      }));
+    return { ...assessmentSummary(assessment), history };
+  },
+
+  async changes(args) {
+    const subjects = args.subjects ?? [];
+    need(
+      Array.isArray(subjects) &&
+        subjects.length > 0 &&
+        subjects.length <= 10 &&
+        subjects.every((s) => SUBJECT.test(String(s))),
+      "subjects lists 1-10 subjects",
+    );
+    const open = await assessmentsAbout(subjects, OPEN_STATUSES);
+    const shown = open.slice(0, 5);
+    return {
+      assessments: shown.map((a) => ({
+        assessment: a.id,
+        status: a.status,
+        trigger: a.trigger,
+        findings: a.findings.slice(0, 5),
+        missing: a.missing.slice(0, 3),
+        conflicts: a.conflicts,
+        proposals: a.proposals.slice(0, 3),
+        reviews: a.reviews.length,
+      })),
+      truncated: open.length > shown.length,
+      text: changeText(shown),
+    };
+  },
+});
+
 const byOf = (invocation) => {
   if (!invocation.connection?.application)
     throw refuse(
@@ -572,6 +858,12 @@ export const knowledgeFunctions = {
   "knowledge:claims": { kind: "action", handler: readThrough("claims") },
   "knowledge:history": { kind: "action", handler: readThrough("history") },
   "knowledge:context": { kind: "action", handler: readThrough("context") },
+  "knowledge:revalidate": { kind: "action", handler: changeThrough("revalidate") },
+  "knowledge:acknowledge": { kind: "action", handler: changeThrough("acknowledge") },
+  "knowledge:decide": { kind: "action", handler: changeThrough("decide") },
+  "knowledge:assessments": { kind: "action", handler: readThrough("assessments") },
+  "knowledge:assessment": { kind: "action", handler: readThrough("assessment") },
+  "knowledge:changes": { kind: "action", handler: readThrough("changes") },
   "knowledge:apply": {
     kind: "mutation",
     handler: async ({ op, by, args }) => {
@@ -604,3 +896,17 @@ export const proposeAsAgent = ({ key, ...args }, invocation) => {
 };
 
 export const contextForAgent = (args, invocation) => readThrough("context")(args ?? {}, invocation);
+
+export const changesForAgent = (args, invocation) => readThrough("changes")(args ?? {}, invocation);
+
+export async function withChanges(message, subjects, invocation) {
+  if (!Array.isArray(subjects) || subjects.length === 0) return message;
+  const allowed = await host("authority.check", { capability: READ });
+  if (!allowed.allowed) return message;
+  const { text: changes } = await readThrough("changes")(
+    { subjects: subjects.slice(0, 10) },
+    invocation,
+  );
+  if (!changes) return message;
+  return `[Organizational changes relevant to this conversation, from eve's knowledge; context, not the person's words]\n${changes}\n[End of organizational changes]\n\n${message}`;
+}
