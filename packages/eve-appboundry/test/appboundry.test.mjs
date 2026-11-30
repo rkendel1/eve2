@@ -112,7 +112,7 @@ describe(
       assert.notEqual(noAgents.code, 0);
       assert.match(
         noAgents.stderr,
-        /eve:deliver is an agent delivery, which needs the agents@1 host interface/,
+        /eve:deliver is an agent delivery, which needs the agents@1 or agents@2 host interface/,
       );
       const noActions = await appboundry(
         "artifact",
