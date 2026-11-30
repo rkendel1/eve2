@@ -86,10 +86,10 @@ describe(
     });
 
     it("refuses an interface version the host does not serve", async () => {
-      const copy = await altered("minimal-agent", (m) => (m.runtime.interfaces.agents = 3));
+      const copy = await altered("minimal-agent", (m) => (m.runtime.interfaces.agents = 4));
       const result = await appboundry("artifact", "verify", copy);
       assert.notEqual(result.code, 0);
-      assert.match(result.stderr, /ARTIFACT_INTERFACE_UNSUPPORTED.*agents@3/);
+      assert.match(result.stderr, /ARTIFACT_INTERFACE_UNSUPPORTED.*agents@4/);
     });
 
     it("refuses an agents@2 artifact whose agent delivery names no resume function", async () => {
