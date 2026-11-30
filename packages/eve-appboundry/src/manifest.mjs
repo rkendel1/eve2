@@ -38,7 +38,19 @@ export const functionsFor = (durableWork) => [
     access: DELIVER_PERMISSION,
     description:
       "Delivers a message to the agent in one application's conversation and returns the turn's result.",
-    args: delivery({ message: { type: "string" } }, ["message"]),
+    args: delivery(
+      {
+        message: { type: "string" },
+        subjects: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 10,
+          description:
+            "Subjects this conversation is about (<type>:<key>); eve is told of their open organizational changes when the person may read knowledge",
+        },
+      },
+      ["message"],
+    ),
     timeoutMs: 600_000,
     agent: { session: "session", actor: "assertion", ...(durableWork && DURABLE) },
   },
@@ -89,6 +101,7 @@ export const functionsFor = (durableWork) => [
 export const KNOWLEDGE = {
   claims: "knowledge_claims",
   events: "knowledge_events",
+  assessments: "knowledge_assessments",
   contribute: "knowledge.contribute",
   confirm: "knowledge.confirm",
   read: "knowledge.read",
@@ -221,6 +234,77 @@ export const KNOWLEDGE_FUNCTIONS = [
     [KNOWLEDGE.read],
   ),
   knowledgeAction(
+    "knowledge:revalidate",
+    "Records that an application's knowledge needs revalidation, for example after it was revoked: an assessment lists its current claims. Nothing is invalidated.",
+    {
+      properties: {
+        application: { type: "string" },
+        reason: { type: "string" },
+        key: claimValue.key,
+      },
+      required: ["application", "reason"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "knowledge:acknowledge",
+    "Acknowledges an impact assessment, or asks for more evidence. It approves nothing.",
+    {
+      properties: {
+        assessment: { type: "string" },
+        outcome: { type: "string", enum: ["acknowledge", "request-evidence"] },
+        reason: { type: "string" },
+        key: claimValue.key,
+      },
+      required: ["assessment"],
+    },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "knowledge:decide",
+    "Decides an impact assessment as a person with authority: confirms the change, rejects its interpretation, or resolves a conflict by keeping one claim.",
+    {
+      properties: {
+        assessment: { type: "string" },
+        outcome: { type: "string", enum: ["confirm", "reject", "resolve"] },
+        keep: { type: "string" },
+        reason: { type: "string" },
+        acceptInference: { type: "boolean" },
+        key: claimValue.key,
+      },
+      required: ["assessment", "outcome", "reason"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "knowledge:assessments",
+    "Lists impact assessments, newest first, by subject and status.",
+    {
+      properties: {
+        subject: { type: "string" },
+        status: { type: "string" },
+        limit: { type: "integer" },
+      },
+      required: [],
+    },
+    [KNOWLEDGE.read],
+  ),
+  knowledgeAction(
+    "knowledge:assessment",
+    "Shows one impact assessment: what changed, what was believed, the evidence, what is affected and why, what is unknown, the proposals, and every review.",
+    { properties: { assessment: { type: "string" } }, required: ["assessment"] },
+    [KNOWLEDGE.read],
+  ),
+  knowledgeAction(
+    "knowledge:changes",
+    "The open organizational changes affecting some subjects, bounded, as eve is told of them in a conversation.",
+    {
+      properties: { subjects: { type: "array", items: { type: "string" } } },
+      required: ["subjects"],
+    },
+    [KNOWLEDGE.read],
+  ),
+  knowledgeAction(
     "knowledge:context",
     "Projects what is currently known about some subjects, bounded, each fact labelled established, unconfirmed, inferred or disputed, with its claim id; disagreements are listed.",
     {
@@ -289,6 +373,35 @@ const KNOWLEDGE_COLLECTIONS = [
         by: { type: "object" },
         reason: { type: ["string", "null"] },
         related: { type: ["string", "null"] },
+        change: { type: ["object", "null"] },
+        assessment: { type: ["string", "null"] },
+      },
+    },
+  },
+  {
+    name: KNOWLEDGE.assessments,
+    schema: {
+      type: "object",
+      required: ["schema", "key", "trigger", "basis", "status", "createdAt"],
+      properties: {
+        schema: { type: "integer" },
+        key: { type: "string" },
+        trigger: { type: "object" },
+        basis: { type: "string" },
+        rules: { type: "array" },
+        affected: { type: "array" },
+        findings: { type: "array" },
+        missing: { type: "array" },
+        conflicts: { type: "array" },
+        evidence: { type: "array" },
+        proposals: { type: "array" },
+        truncated: { type: "boolean" },
+        status: { type: "string" },
+        reviews: { type: "array" },
+        decision: { type: ["object", "null"] },
+        createdAt: { type: "string" },
+        changedAt: { type: "string" },
+        supersededBy: { type: ["string", "null"] },
       },
     },
   },
@@ -335,8 +448,8 @@ export function artifactManifest({
     services: {},
     permissions: {
       collections: {
-        read: [KNOWLEDGE.claims, KNOWLEDGE.events],
-        write: [KNOWLEDGE.claims, KNOWLEDGE.events],
+        read: [KNOWLEDGE.claims, KNOWLEDGE.events, KNOWLEDGE.assessments],
+        write: [KNOWLEDGE.claims, KNOWLEDGE.events, KNOWLEDGE.assessments],
       },
       services: [],
       network: "none",

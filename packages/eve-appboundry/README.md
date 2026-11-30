@@ -167,6 +167,8 @@ EVE_APPBOUNDRY_ENGINE=<engine.wasm> APPBOUNDRY_CHECKOUT=<appboundry> pnpm --filt
   below.
 - `test/knowledge.test.mjs` (the engine and the checkout; `FELTDB_REPO` for its managed part): organizational knowledge
   in a real host process, and through the deployed runtime on Managed FeltDB across a `SIGKILL`.
+- `test/impact.test.mjs` (the same): changes, impact assessments and their review in a real host process, and the
+  Atlas change on Managed FeltDB, reviewed by another person and kept across a `SIGKILL`.
 
 Without those variables the suites that need them are skipped, naming the variable. eve's CI does not set them yet.
 `test/measure-host.mjs` measures the production host path.
@@ -365,17 +367,23 @@ current until a person with authority resolves it: one claim is kept and confirm
 Connected applications call these as AppBoundry connected actions (`connection: { actor: "assertion", requires }`), for
 a verified person:
 
-| Function              | Requires               | What it does                                                                                                                  |
-| --------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `knowledge:record`    | `knowledge.contribute` | records an observed or asserted claim; returns it and the current claims it conflicts with                                    |
-| `knowledge:dispute`   | `knowledge.contribute` | marks an active claim disputed, with a reason                                                                                 |
-| `knowledge:retract`   | `knowledge.contribute` | retracts a claim; only its contributor may                                                                                    |
-| `knowledge:confirm`   | `knowledge.confirm`    | confirms a current claim; an inference only with `acceptInference: true`                                                      |
-| `knowledge:supersede` | `knowledge.confirm`    | replaces a current claim with a new, confirmed value                                                                          |
-| `knowledge:resolve`   | `knowledge.confirm`    | keeps one claim of a conflict, confirmed, and supersedes the others                                                           |
-| `knowledge:claims`    | `knowledge.read`       | lists claims by subject, attribute, referenced subject, application, person, basis or status; `current: true`, or `at` a time |
-| `knowledge:history`   | `knowledge.read`       | a claim, its events, and the current claims that disagree with it                                                             |
-| `knowledge:context`   | `knowledge.read`       | the bounded projection below                                                                                                  |
+| Function                | Requires               | What it does                                                                                                                  |
+| ----------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `knowledge:record`      | `knowledge.contribute` | records an observed or asserted claim; returns it and the current claims it conflicts with                                    |
+| `knowledge:dispute`     | `knowledge.contribute` | marks an active claim disputed, with a reason                                                                                 |
+| `knowledge:retract`     | `knowledge.contribute` | retracts a claim; only its contributor may                                                                                    |
+| `knowledge:confirm`     | `knowledge.confirm`    | confirms a current claim; an inference only with `acceptInference: true`                                                      |
+| `knowledge:supersede`   | `knowledge.confirm`    | replaces a current claim with a new, confirmed value                                                                          |
+| `knowledge:resolve`     | `knowledge.confirm`    | keeps one claim of a conflict, confirmed, and supersedes the others                                                           |
+| `knowledge:claims`      | `knowledge.read`       | lists claims by subject, attribute, referenced subject, application, person, basis or status; `current: true`, or `at` a time |
+| `knowledge:history`     | `knowledge.read`       | a claim, its events, and the current claims that disagree with it                                                             |
+| `knowledge:context`     | `knowledge.read`       | the bounded projection below                                                                                                  |
+| `knowledge:revalidate`  | `knowledge.confirm`    | assesses which current claims came from an application that needs revalidation                                                |
+| `knowledge:acknowledge` | `knowledge.contribute` | acknowledges an assessment, or asks for more evidence                                                                         |
+| `knowledge:decide`      | `knowledge.confirm`    | confirms, rejects or resolves an assessment                                                                                   |
+| `knowledge:assessments` | `knowledge.read`       | lists assessments by subject and status                                                                                       |
+| `knowledge:assessment`  | `knowledge.read`       | an assessment and its whole history                                                                                           |
+| `knowledge:changes`     | `knowledge.read`       | the open changes touching some subjects, as a conversation is told of them                                                    |
 
 **Authority is AuthBoundry's and the operator's, never the model's.** A required capability must be one the calling
 application's connection contributes, and AuthBoundry must allow it for that person when the call is made. These are
@@ -403,10 +411,82 @@ version-checked: of two concurrent changes, one applies and the other is refused
 
 The claims stay authoritative; the projection is computed from them each time.
 
+### Changes and their impact
+
+A claim is a statement. A **change** is what a new statement does to what was known before. Every change is
+classified and recorded as a `change` event on the claim, with the previous claim, the new claim, and the effective and
+observed times. When it matters, it is also assessed. All of this happens in the same transaction as the change itself.
+
+| Change            | When                                                                         | Assessed |
+| ----------------- | ---------------------------------------------------------------------------- | -------- |
+| `observation`     | a first value: nothing current disagrees                                     | no       |
+| `corroboration`   | the same value is reported again: no new claim, an event on the existing one | no       |
+| `proposed-change` | a new value disagrees with current claims; nothing is established by it      | yes      |
+| `change`          | an authority supersedes a claim                                              | yes      |
+| `correction`      | a contributor supersedes their own claim                                     | yes      |
+| `retraction`      | a contributor retracts their claim                                           | yes      |
+| `resolution`      | an authority keeps one of disagreeing claims                                 | yes      |
+| `confirmation`    | an authority confirms a claim                                                | no       |
+
+An **impact assessment** (`knowledge_assessments`) is a durable explanation of what eve concluded at that time. It
+records:
+
+- **The trigger:** what changed, the previous and the new claim, who reported it, and whether each is confirmed.
+- **The affected subjects:** every subject within two relationships of the changed one, at most 25.
+  - Each comes with the path of claims that connects it.
+  - A subject is marked `direct` only when every claim on its path is confirmed and none is an inference.
+- **Findings** from five deterministic rules:
+  - **Ownership:** for `owner`, `responsible` and `assignee`.
+    - The change of holder.
+    - Responsibilities linked to the subject that still name the previous holder.
+    - A subject left with no holder.
+  - **Commitment:** for `commitment:*` subjects and the attributes `due`, `delivery`, `date` and `deadline`.
+    - The date's previous and new values.
+    - The commitment's project, customer and owner.
+    - The other commitments of the same project or customer.
+  - **Conflict:** new evidence that disagrees with a confirmed claim. Both stay, and recency chooses nothing.
+  - **Missing knowledge:** a relationship the rules need that is not recorded, or is recorded but not confirmed.
+    Nothing is invented to complete the analysis.
+  - **Authority:** `knowledge:revalidate` lists the current claims an application contributed or confirmed as needing
+    revalidation, for example after it was revoked. Nothing is invalidated.
+- **The evidence:** the claims involved, with their basis and provenance.
+- **Proposals**, such as reassigning a responsibility or confirming the change. Each names the capability it needs and
+  carries `executed: false`. eve executes none of them.
+
+An assessment's findings are never rewritten. A new assessment of the same subject and attribute supersedes an open
+one, and both are kept. An assessment's status is `open`, `reviewed`, `resolved` or `superseded`.
+
+**Review keeps acknowledging apart from deciding.**
+
+- `knowledge:acknowledge` (`knowledge.contribute`) records that a person saw the assessment, or asks for more
+  evidence. It approves nothing.
+- `knowledge:decide` (`knowledge.confirm`) is the authority's decision, with a reason:
+  - `confirm` establishes the changed claim and supersedes what disagrees;
+  - `reject` closes the assessment and leaves the claims as they are;
+  - `resolve` keeps a named claim.
+
+Every review is an event with the verified person and application. `knowledge:assessment` shows the assessment with
+its whole history. The model cannot decide: it has no route to these actions.
+
+**eve hears of changes only when a conversation asks.** `eve:deliver` takes an optional `subjects` list. When the
+person may read knowledge (AppBoundry's `authority.check`), the turn's message starts with a delimited block.
+
+- The block lists at most five open assessments touching those subjects, within 2,000 characters.
+- Each shows its status, findings and unknowns, and its proposals, marked "proposed, not done".
+- Without `subjects`, or for a person without `knowledge.read`, nothing is added.
+- The block is stored in the conversation like the rest of the message, but the conversation itself never becomes
+  knowledge.
+- A tool may also ask through `knowledge.changes`, and applications through `knowledge:changes`.
+
 ### Not in this version
 
-- **Context in every turn.** eve's turns do not yet receive the projection automatically: a tool or an application
-  asks for it.
+- **A trigger for changes outside knowledge.** Revoking a connection does not start a revalidation by itself; an
+  authority calls `knowledge:revalidate`. There is no background process and no notification.
+- **Execution of proposals.** A proposed action is recorded, never performed.
+- **Model-assisted interpretation.** Every assessment is `deterministic`; no model reads evidence or explains impact.
+- **Change context without `subjects`.** A turn hears of changes only for the subjects its delivery names.
+- **Context in every turn.** eve's turns receive knowledge only for the subjects a delivery names, and the K1
+  projection only when a tool or an application asks for it.
 - **Retrieval and ingestion.** There is no semantic search, embeddings, bulk import, or extraction from documents or
   conversations.
 - **Finer authority.** Authority is per capability, not per subject: whoever may confirm, may confirm any claim.
