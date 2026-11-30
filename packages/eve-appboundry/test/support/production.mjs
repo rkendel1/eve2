@@ -269,6 +269,8 @@ export async function organization(applications) {
         },
       });
     },
+    publicKey: (application) =>
+      keys[application].publicKey.export({ type: "spki", format: "pem" }).toString(),
     async grant(person, granted) {
       await authority.ensurePrincipal(person);
       return authority.grant({ delegator: person, capabilities: granted });
