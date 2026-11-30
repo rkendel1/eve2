@@ -152,21 +152,24 @@ describe(
         );
       }
     }
-    function assertCancelled(stored, lane, backup) {
+    function assertCancelled(stored, lane, backup, running = []) {
       assert.ok(
         stored.parent,
         `${lane} is stored (lanes: ${[...new Set(backup.records("_appboundry_agent_sessions").map((doc) => doc.lane))].join(", ")})`,
       );
       const outcomes = ofType(stored.parent.facts, "turn.settled").map((f) => f.data.outcome);
       assert.equal(outcomes.at(-1), "cancelled", JSON.stringify(outcomes));
-      for (const child of stored.children) {
+      for (const child of stored.children)
         assert.equal(ofType(child.facts, "turn.settled").length, 1, "each child's turn ends once");
-        assert.notEqual(
-          ofType(child.facts, "turn.settled")[0].data.outcome,
-          "completed",
-          "no child runs on after the cancellation",
+      const settled = Object.fromEntries(
+        ofType(stored.parent.facts, "call.settled").map((f) => [f.data.callId, f.data.outcome]),
+      );
+      for (const name of running)
+        assert.equal(
+          settled[`call_${name}`],
+          "interrupted",
+          `${lane}: ${name}, running at the cancellation, is interrupted (${JSON.stringify(settled)})`,
         );
-      }
     }
 
     it("serves three connected applications and their people as one organizational eve", async () => {
@@ -486,13 +489,18 @@ describe(
       assert.equal(childCalls("frank"), frankCalls, "a late answer revives nothing");
 
       const backup = await d.export();
-      for (const lane of [
-        "meetings.cancel-model",
-        "planner.cancel-children",
-        "meetings.death-intent",
-        "planner.death-mid",
+      for (const [lane, running] of [
+        ["meetings.cancel-model", []],
+        ["planner.cancel-children", ["frank"]],
+        ["meetings.death-intent", ["bob"]],
+        ["planner.death-mid", ["erin"]],
       ])
-        assertCancelled(conversationIn(backup, lane), lane, backup);
+        assertCancelled(conversationIn(backup, lane), lane, backup, running);
+      assert.equal(
+        conversationIn(backup, "meetings.cancel-model").children.length,
+        0,
+        "no child was started",
+      );
       assert.equal(requested(13), sent13 + 1, "the cancelled capability call is never resent");
       assert.ok(
         backup
