@@ -392,7 +392,6 @@ describe(
     });
 
     it("cancels active and queued work out of band, through host deaths, and leaves other applications working", async () => {
-      // An active model call: the parent's first model call is held.
       const held = gate();
       model.firstGates.push(held);
       const running = ask("meetings", "user:alice", "cancel-model", ["bob"]);
@@ -411,7 +410,6 @@ describe(
       assert.equal((await queued).error?.code, "CANCELLED");
       held.open();
 
-      // An active capability call, while another application keeps working.
       hang.add(13);
       const sent13 = requested(13);
       const capability = ask("planner", "user:paula", "cancel-capability", ["dan"]);
@@ -431,7 +429,6 @@ describe(
       );
       hang.delete(13);
 
-      // A parent waiting on two children, one done and one running; then a race with completion.
       const frank = gate();
       model.childGates.set("frank", frank);
       const frankBefore = childCalls("frank");
@@ -455,7 +452,6 @@ describe(
       assert.ok(raced.ok || raced.error?.code === "CANCELLED", JSON.stringify(raced));
       assert.equal(raceCancel.ok, true, JSON.stringify(raceCancel));
 
-      // A host death after the cancellation's intent is stored, and one between interruption and settlement.
       const bob = gate();
       model.childGates.set("bob", bob);
       const bobBefore = childCalls("bob");
