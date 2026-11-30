@@ -823,14 +823,26 @@ const byOf = (invocation) => {
   };
 };
 
+const CONFLICT_ATTEMPTS = 4;
+
 const changeThrough = (op) => async (args, invocation) => {
   const by = byOf(invocation);
   const { key, ...rest } = args;
-  return host("call", {
-    function: "knowledge:apply",
-    args: { op, by, args: rest },
-    ...(typeof key === "string" && key ? { idempotencyKey: `${by.application}:${op}:${key}` } : {}),
-  }).then(unwrap);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return unwrap(
+        await host("call", {
+          function: "knowledge:apply",
+          args: { op, by, args: rest },
+          ...(typeof key === "string" && key
+            ? { idempotencyKey: `${by.application}:${op}:${key}` }
+            : {}),
+        }),
+      );
+    } catch (error) {
+      if (error.code !== "CONFLICT" || attempt >= CONFLICT_ATTEMPTS) throw error;
+    }
+  }
 };
 
 const readThrough = (mode) => async (args, invocation) => {
