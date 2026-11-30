@@ -66,6 +66,7 @@ export interface SessionRestoration {
 
 export interface SessionRestoreScope {
   readonly continuationToken: string;
+  readonly cancel?: boolean;
 }
 
 export interface InProcessRuntime extends Runtime {
@@ -187,6 +188,7 @@ function runtimeOn(host: InProcessHost, config: SessionRuntimeConfig): InProcess
   const restoreEntry = async (
     stored: StoredSession,
     children: readonly StoredChild[],
+    cancel: boolean,
   ): Promise<AgentTaskRecovery> => {
     const migration = migrateSessionCheckpoint(stored.checkpoint);
     if (migration.kind !== "current") {
@@ -236,7 +238,7 @@ function runtimeOn(host: InProcessHost, config: SessionRuntimeConfig): InProcess
         capabilities: checkpoint.capabilities,
         deploymentId: host.deploymentId,
         history: checkpoint.history,
-        initialTurnControl: createTurnControl(),
+        initialTurnControl: cancelled(cancel && stored.openTurn !== undefined),
         retention: checkpoint.retention,
         serializedContext: checkpoint.serializedContext,
         sessionId,
@@ -361,9 +363,11 @@ function runtimeOn(host: InProcessHost, config: SessionRuntimeConfig): InProcess
           if (stored === undefined || stored.ended === true || stored.checkpoint === undefined)
             continue;
           try {
-            const recovery = await host.working(() => restoreEntry(stored, children));
+            const recovery = await host.working(() =>
+              restoreEntry(stored, children, scope?.cancel === true),
+            );
             reattaching.push(...recovery.reattach);
-            relaunching.push(...recovery.relaunch);
+            if (scope?.cancel !== true) relaunching.push(...recovery.relaunch);
             unknown.push(...recovery.unknown);
             restored.push(sessionId);
           } catch (error) {
@@ -509,4 +513,10 @@ function withLostCalls(
     pending: dispatched?.pending ?? { executing: [], refused: [], started: [] },
     results: [...results, ...lost],
   };
+}
+
+function cancelled(cancel: boolean) {
+  const control = createTurnControl();
+  if (cancel) control.cancellation.abort();
+  return control;
 }

@@ -262,10 +262,27 @@ accounted for.
 
 ### Limits
 
-- **A cancel cannot preempt a running invocation.** `agents@1` runs one invocation per lane at a time, so
-  `eve:cancel` waits for a running delivery or resume in its lane.
 - **A child that waits for a person's input** is not relayed to the parent. The lane settles, since nothing is
   running, and the parent's call stays pending until the child is answered.
+
+## AppBoundry: interruptible cancellation with `agents@3` (implemented)
+
+Under `agents@2`, `eve:cancel` waited behind the delivery or resume it was meant to stop. AppBoundry's
+`docs/architecture/agent-cancellation.md` defines the contract.
+
+- **The host's part.** It records the cancellation on the lane's obligation, then stops every invocation of the lane
+  accepted before it, without waiting for the lane:
+  - queued ones never start;
+  - the running one's model and capability calls are aborted, and its instance is terminated.
+
+  It then runs `eve:cancel` first. Until `eve:cancel` settles the lane, it is the only function the host resumes there.
+
+- **eve's part.** `eve:cancel` restores the conversation with `restore: { connection, cancel: true }`. The open turns
+  start with their cancellation already aborted, so they end `cancelled` without a step. Open calls settle
+  `interrupted`, the children's turns end `cancelled`, and no task is relaunched. eve's facts are the one authority for
+  whether the turn ended `cancelled` or `completed`.
+- **What cannot be undone.** A capability request that had already left is recorded `unknown` and never resent. A
+  provider that keeps generating after the abort is no longer read.
 
 ## Follow-up inventory (not implemented here)
 

@@ -12,7 +12,7 @@ import type { StoredWait } from "#internal/testing/local-world-database.js";
 import { currentTestWorld } from "#internal/testing/workflow-test-world.js";
 import { cancelRun } from "#internal/workflow/runtime.js";
 import { createBundledRuntimeCompiledArtifactsSource } from "#runtime/compiled-artifacts-source.js";
-import type { SessionRestoration } from "#execution/in-process/runtime.js";
+import type { SessionRestoration, SessionRestoreScope } from "#execution/in-process/runtime.js";
 import {
   decodeStoredSession,
   encodeStoredSession,
@@ -58,13 +58,16 @@ export interface HostUnderTest {
   workflowRunsStarted(): Promise<number>;
   restart?(options?: {
     readonly beforeStart?: () => Promise<void>;
+    readonly scope?: SessionRestoreScope;
   }): Promise<SessionRestoration | void>;
   cancelRunOutsideEve?(sessionId: string): Promise<void>;
   storedWaits?(): Promise<StoredWait[]>;
   runStatus?(runId: string): Promise<string>;
   runSpecVersion?(runId: string): Promise<number | undefined>;
   rewriteRunAttributes?(runId: string, patch: Record<string, string | undefined>): Promise<void>;
-  storedSessions?(): Promise<{ readonly sessionId: string; readonly ownerKey: unknown }[]>;
+  storedSessions?(): Promise<
+    { readonly sessionId: string; readonly ownerKey: unknown; readonly continuationToken: string }[]
+  >;
   forgetSession?(sessionId: string): void;
   rewriteSession?(sessionId: string, edit: (session: StoredSession) => StoredSession): void;
   crashAt?(point: CrashPoint): Promise<void>;
@@ -285,13 +288,20 @@ async function makeInProcessDurableHost(setup: HostSetup = {}): Promise<HostUnde
       await current.dispose().catch(() => {});
       await options?.beforeStart?.();
       current = open();
-      return await current.restore();
+      return await current.restore(options?.scope);
     },
     async storedSessions() {
-      return [...store.records].map(([sessionId, record]) => ({
-        ownerKey: (JSON.parse(record) as { readonly ownerKey?: unknown }).ownerKey,
-        sessionId,
-      }));
+      return [...store.records].map(([sessionId, record]) => {
+        const parsed = JSON.parse(record) as {
+          readonly ownerKey?: unknown;
+          continuationToken?: string;
+        };
+        return {
+          continuationToken: parsed.continuationToken ?? "",
+          ownerKey: parsed.ownerKey,
+          sessionId,
+        };
+      });
     },
     forgetSession: (sessionId) => store.forget(sessionId),
     crashAt: (point) => store.crashAt(point),

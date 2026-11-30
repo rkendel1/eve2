@@ -78,16 +78,16 @@ describe(
     const settledAll = async (host, ms = 240_000) =>
       until(async () => (await host.obligations()).length === 0, ms);
 
-    it("declares agents@2 and the resume and cancel functions, and keeps an agent without the tool on agents@1", async () => {
+    it("declares agents@3 and the resume and cancel functions, and keeps an agent without the tool on agents@1", async () => {
       const { manifest } = await artifactOf("child-agent");
-      assert.equal(manifest.runtime.interfaces.agents, 2);
+      assert.equal(manifest.runtime.interfaces.agents, 3);
       assert.deepEqual(
-        manifest.functions.map((f) => [f.name, f.agent?.resume ?? null]),
+        manifest.functions.map((f) => [f.name, f.agent?.resume ?? null, f.agent?.cancel ?? null]),
         [
-          ["eve:deliver", "eve:resume"],
-          ["eve:answer", "eve:resume"],
-          ["eve:cancel", "eve:resume"],
-          ["eve:resume", "eve:resume"],
+          ["eve:deliver", "eve:resume", "eve:cancel"],
+          ["eve:answer", "eve:resume", "eve:cancel"],
+          ["eve:cancel", "eve:resume", "eve:cancel"],
+          ["eve:resume", "eve:resume", "eve:cancel"],
         ],
       );
       const minimal = (await artifactOf("minimal-agent")).manifest;

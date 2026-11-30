@@ -56,6 +56,12 @@ export type EveHostRestoration = SessionRestoration;
 export interface EveHostRestoreScope {
   /** The application conversation this host restores and serves. */
   readonly connection: EveHostConnection;
+  /**
+   * Restores the conversation with its open turns cancelled instead of continued: no step runs and no agent task is
+   * started again. Open calls settle as interrupted and the turns of agents it started are cancelled. Use it to cancel a
+   * conversation's work after its previous host was stopped.
+   */
+  readonly cancel?: boolean;
 }
 
 /** What a host supplies to run an organization's agent. */
@@ -133,7 +139,14 @@ export function createEveHost(options: EveHostOptions): EveHost {
   const scopeToken = scope === undefined ? undefined : continuationTokenOf(scope);
   const restoration = ready.then(() =>
     withRuntimeSession(session, () =>
-      runtime.restore(scopeToken === undefined ? undefined : { continuationToken: scopeToken }),
+      runtime.restore(
+        scopeToken === undefined
+          ? undefined
+          : {
+              continuationToken: scopeToken,
+              ...(options.restore?.cancel === true && { cancel: true }),
+            },
+      ),
     ),
   );
   const restored = restoration.then(() => undefined);
