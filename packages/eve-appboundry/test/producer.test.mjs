@@ -130,11 +130,31 @@ describe("producing the organization's agent", { skip: needsEngine, timeout: 600
       ["repo.changes.get", "repo.changes.publish"],
     );
     assert.deepEqual(
-      manifest.functions.map((f) => [f.name, f.kind, f.agent?.session]),
+      manifest.functions.map((f) => [
+        f.name,
+        f.kind,
+        f.agent?.session ?? f.access,
+        f.connection?.requires ?? null,
+      ]),
       [
-        ["eve:deliver", "action", "session"],
-        ["eve:answer", "action", "session"],
+        ["eve:deliver", "action", "session", null],
+        ["eve:answer", "action", "session", null],
+        ["knowledge:record", "action", "eve.deliver", ["knowledge.contribute"]],
+        ["knowledge:confirm", "action", "eve.deliver", ["knowledge.confirm"]],
+        ["knowledge:dispute", "action", "eve.deliver", ["knowledge.contribute"]],
+        ["knowledge:retract", "action", "eve.deliver", ["knowledge.contribute"]],
+        ["knowledge:supersede", "action", "eve.deliver", ["knowledge.confirm"]],
+        ["knowledge:resolve", "action", "eve.deliver", ["knowledge.confirm"]],
+        ["knowledge:claims", "action", "eve.deliver", ["knowledge.read"]],
+        ["knowledge:history", "action", "eve.deliver", ["knowledge.read"]],
+        ["knowledge:context", "action", "eve.deliver", ["knowledge.read"]],
+        ["knowledge:apply", "mutation", "internal", null],
+        ["knowledge:read", "query", "internal", null],
       ],
+    );
+    assert.deepEqual(
+      manifest.collections.map((c) => c.name),
+      ["knowledge_claims", "knowledge_events"],
     );
     assert.ok(
       manifest.omitted.some((line) =>
