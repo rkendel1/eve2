@@ -302,7 +302,10 @@ export function hostProcess({ artifact, state, agentIdleMs = 60_000, ...rest }) 
       const message = JSON.parse(buffer.slice(0, i));
       buffer = buffer.slice(i + 1);
       messages.push(message);
-      if (message.opened) ((isOpen = true), opened(message));
+      if (message.opened) {
+        isOpen = true;
+        opened(message);
+      }
       if (message.id !== undefined) {
         waiting.get(message.id)?.(message);
         waiting.delete(message.id);
