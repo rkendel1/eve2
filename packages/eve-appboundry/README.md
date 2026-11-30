@@ -165,6 +165,8 @@ EVE_APPBOUNDRY_ENGINE=<engine.wasm> APPBOUNDRY_CHECKOUT=<appboundry> pnpm --filt
 
 - `test/acceptance.test.mjs` (the engine, the checkout and `FELTDB_REPO`): the production acceptance on Managed FeltDB
   below.
+- `test/knowledge.test.mjs` (the engine and the checkout; `FELTDB_REPO` for its managed part): organizational knowledge
+  in a real host process, and through the deployed runtime on Managed FeltDB across a `SIGKILL`.
 
 Without those variables the suites that need them are skipped, naming the variable. eve's CI does not set them yet.
 `test/measure-host.mjs` measures the production host path.
@@ -317,6 +319,98 @@ These are the steps the production acceptance below runs.
 
 `appboundry admin connections disconnect | reconnect | revoke <application>` changes a connection at once.
 `appboundry admin status` shows the lanes that owe work and the capability calls with an unknown outcome.
+
+## Organizational knowledge
+
+The organizational eve keeps what the organization knows as claims: durable records in its own collections, shared by
+every connected application and independent of any conversation. A conversation message is something a person said in
+one application's conversation. A claim is a statement about the organization, with where it came from and whether
+anyone with authority stands behind it.
+
+### Claims
+
+A claim says that a **subject** (`<type>:<key>`, for example `project:atlas`) has an **attribute** (`owner`) with a
+**value**: JSON, or another subject (`person:alice`). Each claim keeps:
+
+- **its basis**, how it was established:
+  - `observed`: an application saw it in its system;
+  - `asserted`: a person said it;
+  - `inferred`: eve concluded it, and only eve records an inference.
+- **its provenance**:
+  - the connected application and the verified person it came from;
+  - for an inference, the conversation;
+  - its source (`kind`, `ref`, `note`).
+- **its confirmation**, empty until a person with authority confirms it. Only a confirmed claim is established.
+- **its status**:
+  - `active`;
+  - `disputed`: still visible;
+  - `superseded`: by the claim that replaced it;
+  - `retracted`: by its contributor.
+- **its times**:
+  - `validFrom` and `validTo`: when it was true;
+  - `recordedAt`: when eve learned it;
+  - `changedAt`: its last change;
+  - `supersededAt`: when it stopped being current.
+- **its cardinality**: `one` means a subject has one value for the attribute, `many` allows several.
+
+Every change is an event in `knowledge_events`: recorded, confirmed, disputed, superseded, retracted, resolved, or a
+conflict found when it was recorded. Nothing is overwritten: a superseded claim keeps its value and points to the claim
+that replaced it.
+
+**Disagreement is kept.** Two current claims of cardinality `one` with different values are a conflict. Both stay
+current until a person with authority resolves it: one claim is kept and confirmed, and the others are superseded by it.
+
+### Operations
+
+Connected applications call these as AppBoundry connected actions (`connection: { actor: "assertion", requires }`), for
+a verified person:
+
+| Function              | Requires               | What it does                                                                                                                  |
+| --------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `knowledge:record`    | `knowledge.contribute` | records an observed or asserted claim; returns it and the current claims it conflicts with                                    |
+| `knowledge:dispute`   | `knowledge.contribute` | marks an active claim disputed, with a reason                                                                                 |
+| `knowledge:retract`   | `knowledge.contribute` | retracts a claim; only its contributor may                                                                                    |
+| `knowledge:confirm`   | `knowledge.confirm`    | confirms a current claim; an inference only with `acceptInference: true`                                                      |
+| `knowledge:supersede` | `knowledge.confirm`    | replaces a current claim with a new, confirmed value                                                                          |
+| `knowledge:resolve`   | `knowledge.confirm`    | keeps one claim of a conflict, confirmed, and supersedes the others                                                           |
+| `knowledge:claims`    | `knowledge.read`       | lists claims by subject, attribute, referenced subject, application, person, basis or status; `current: true`, or `at` a time |
+| `knowledge:history`   | `knowledge.read`       | a claim, its events, and the current claims that disagree with it                                                             |
+| `knowledge:context`   | `knowledge.read`       | the bounded projection below                                                                                                  |
+
+**Authority is AuthBoundry's and the operator's, never the model's.** A required capability must be one the calling
+application's connection contributes, and AuthBoundry must allow it for that person when the call is made. These are
+the same two checks as a capability call. A connected application therefore gains no authority by being connected.
+
+Each change is one internal mutation (`knowledge:apply`), so it applies atomically. Changes to one claim are
+version-checked: of two concurrent changes, one applies and the other is refused or applied after it, never lost. A
+`key` makes a call idempotent. Reads are bounded: at most 100 results from 500 scanned records.
+
+### What the model may do
+
+- **A tool may call `knowledge.propose`** through the capability endpoint. The claim is recorded as `inferred`, by eve,
+  with the conversation's application and person, and stays unconfirmed until a person confirms it.
+- **A tool may call `knowledge.context`** for the projection.
+- **The model changes nothing directly.**
+
+### The projection
+
+`knowledge:context` takes up to 20 subjects and returns at most 50 current facts and 4,000 characters of text:
+
+- each fact carries its claim id and a label: established, unconfirmed (with its basis), inferred, or disputed;
+- conflicts are listed;
+- superseded, retracted and expired claims are left out;
+- a stored record that cannot be read is reported, not projected.
+
+The claims stay authoritative; the projection is computed from them each time.
+
+### Not in this version
+
+- **Context in every turn.** eve's turns do not yet receive the projection automatically: a tool or an application
+  asks for it.
+- **Retrieval and ingestion.** There is no semantic search, embeddings, bulk import, or extraction from documents or
+  conversations.
+- **Finer authority.** Authority is per capability, not per subject: whoever may confirm, may confirm any claim.
+- **Retention.** Claims and events are kept without limit.
 
 ## Production acceptance on Managed FeltDB
 

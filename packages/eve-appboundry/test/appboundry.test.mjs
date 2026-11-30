@@ -41,7 +41,7 @@ describe(
         const parsed = parseManifest(JSON.parse(JSON.stringify(manifest)));
         assert.equal(parsed.application.id, "org-eve");
         assert.deepEqual(
-          parsed.functions.map((f) => ({ ...f.agent })),
+          parsed.functions.filter((f) => f.agent).map((f) => ({ ...f.agent })),
           [
             { session: "session", actor: "assertion" },
             { session: "session", actor: "assertion" },
@@ -61,7 +61,7 @@ describe(
         );
         assert.match(
           result.stdout,
-          /program loaded in the guest: 2 functions match the manifest \(eve-appboundry\/[\d.]+\)/,
+          /program loaded in the guest: 13 functions match the manifest \(eve-appboundry\/[\d.]+\)/,
         );
       });
     }
@@ -81,7 +81,7 @@ describe(
       );
       assert.match(
         result.stdout,
-        /Host access\s+read none; write none; services none; network none; filesystem none/,
+        /Host access\s+read knowledge_claims, knowledge_events; write knowledge_claims, knowledge_events; services none; network none; filesystem none/,
       );
     });
 
@@ -106,7 +106,7 @@ describe(
         await altered("minimal-agent", (m) => {
           delete m.runtime.interfaces.agents;
           delete m.runtime.interfaces.connections;
-          for (const fn of m.functions) delete fn.agent.actor;
+          for (const fn of m.functions) if (fn.agent) delete fn.agent.actor;
         }),
       );
       assert.notEqual(noAgents.code, 0);
