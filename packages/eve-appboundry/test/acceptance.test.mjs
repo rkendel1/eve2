@@ -11,7 +11,7 @@ import {
   listen,
   organization,
   provider,
-  until,
+  until as waitUntil,
 } from "./support/production.mjs";
 import { answerOf, helperModel, ofType } from "./support/durable.mjs";
 import {
@@ -104,6 +104,16 @@ describe(
       return result.value;
     };
     const work_ = async () => (await d.status()).work;
+    const until = async (check, ms) => {
+      try {
+        await waitUntil(check, ms);
+      } catch {
+        const owed = await work_().catch((error) => error.message);
+        throw new Error(
+          `timed out: children ${JSON.stringify([...model.childCalls])}, #13 sent ${requested(13)}, owed ${JSON.stringify(owed)}`,
+        );
+      }
+    };
     const settledWork = () =>
       until(async () => {
         const owed = await work_();
@@ -302,14 +312,9 @@ describe(
       ]);
       measure("fiveConcurrentConversationsSixChildrenMs", since(t));
       const [standup, roadmap, chat, review, victor] = results.map(value);
-      assert.match(
+      assert.ok(
+        standup.reply.includes(answerOf("bob")) && standup.reply.includes(answerOf("carol")),
         standup.reply,
-        new RegExp(
-          `${answerOf("bob")}.*${answerOf("carol")}|${answerOf("carol")}.*${answerOf("bob")}`.replace(
-            /\./g,
-            "\\.",
-          ),
-        ),
       );
       assert.match(roadmap.reply, /Erin ships Wednesday/);
       assert.match(roadmap.reply, /Frank ships Thursday/);
