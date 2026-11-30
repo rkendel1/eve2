@@ -5,6 +5,7 @@ import { GenerateLanguageModel } from "./generate-model.js";
 import { createEveHost } from "eve/experimental/host";
 import { ContextContainer, contextStorage } from "#context/container.js";
 import { loadAgent } from "./agent.js";
+import { knowledgeFunctions } from "./knowledge.js";
 
 const references = [];
 const storeOn = (prefix) => ({
@@ -372,6 +373,7 @@ serve({
         handler: (args, invocation) => resume(lane(args, invocation)),
       },
     }),
+    ...knowledgeFunctions,
   },
   kinds: { send, answer, restore, context: contextTests, probe, fetch: fetchElsewhere },
 });

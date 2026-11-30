@@ -82,7 +82,9 @@ describe(
       const { manifest } = await artifactOf("child-agent");
       assert.equal(manifest.runtime.interfaces.agents, 3);
       assert.deepEqual(
-        manifest.functions.map((f) => [f.name, f.agent?.resume ?? null, f.agent?.cancel ?? null]),
+        manifest.functions
+          .filter((f) => f.agent)
+          .map((f) => [f.name, f.agent.resume ?? null, f.agent.cancel ?? null]),
         [
           ["eve:deliver", "eve:resume", "eve:cancel"],
           ["eve:answer", "eve:resume", "eve:cancel"],
@@ -93,7 +95,7 @@ describe(
       const minimal = (await artifactOf("minimal-agent")).manifest;
       assert.equal(minimal.runtime.interfaces.agents, 1);
       assert.deepEqual(
-        minimal.functions.map((f) => f.name),
+        minimal.functions.filter((f) => f.agent).map((f) => f.name),
         ["eve:deliver", "eve:answer"],
       );
     });

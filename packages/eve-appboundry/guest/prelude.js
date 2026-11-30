@@ -31,6 +31,7 @@ Object.assign(g, {
 g.queueMicrotask ??= (fn) => void Promise.resolve().then(fn);
 
 import { addTimer, currentInvocation, protocol } from "./abg.js";
+import { contextForAgent, proposeAsAgent } from "./knowledge.js";
 let timerId = 0;
 const cleared = new Set();
 const deferred = [];
@@ -522,6 +523,21 @@ async function viaCapabilityInvoke(url, method, body) {
         message: "A capability call needs the tool call's idempotency key.",
       },
     };
+  if (capability === "knowledge.propose" || capability === "knowledge.context") {
+    try {
+      const request = currentInvocation()?.request ?? {};
+      const value =
+        capability === "knowledge.propose"
+          ? await proposeAsAgent({ ...input, key: idempotencyKey }, request)
+          : await contextForAgent(input, request);
+      return { ok: true, value };
+    } catch (error) {
+      return {
+        ok: false,
+        error: { code: error.code ?? "KNOWLEDGE_FAILED", message: String(error.message ?? error) },
+      };
+    }
+  }
   const outcome = await host("capability.invoke", { name: capability, input, idempotencyKey });
   if (outcome.outcome === "succeeded") return { ok: true, value: outcome.value };
   if (outcome.outcome === "unknown")
