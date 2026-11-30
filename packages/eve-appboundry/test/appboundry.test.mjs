@@ -77,7 +77,7 @@ describe(
       );
       assert.match(
         result.stdout,
-        /Interfaces\s+actions@1, agents@1, connections@1, identity@1, model@1, sessions@1, capabilities@1/,
+        /Interfaces\s+actions@1, agents@1, concurrency@1, connections@1, identity@1, model@1, sessions@1, capabilities@1/,
       );
       assert.match(
         result.stdout,
