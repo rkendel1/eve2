@@ -163,13 +163,17 @@ EVE_APPBOUNDRY_ENGINE=<engine.wasm> APPBOUNDRY_CHECKOUT=<appboundry> pnpm --filt
 - `test/connections.test.mjs` (the engine and the checkout): two applications connected to one eve, in a real host
   process with the real AuthBoundry (`@authboundry/local`); see [Applications and acting identity](#applications-and-acting-identity).
 
+- `test/acceptance.test.mjs` (the engine, the checkout and `FELTDB_REPO`): the production acceptance on Managed FeltDB
+  below.
+
 Without those variables the suites that need them are skipped, naming the variable. eve's CI does not set them yet.
 `test/measure-host.mjs` measures the production host path.
 
 ## Operating it on AppBoundry
 
-Deploy only the artifact directory, `manifest.json` and `module.wasm`. The host needs AppBoundry with `agents@1`,
-`sessions@1`, `model@1` and `capabilities@1`, and FeltKit's engine is already inside `module.wasm`. Neither the eve
+Deploy only the artifact directory, `manifest.json` and `module.wasm`. The host needs AppBoundry with `agents@1`
+(`agents@3` for an agent with the `agent` tool), `concurrency@1`, `connections@1`, `sessions@1`, `model@1` and
+`capabilities@1`, and FeltKit's engine is already inside `module.wasm`. Neither the eve
 repository, pnpm, eve's compiler, FeltKit nor the build workspace is needed.
 
 ```sh
@@ -274,17 +278,132 @@ against one host process and one AuthBoundry, and checks:
 Not covered: eve's HTTP channels (`sessionAccess`) are not on this path; the applications' own signing (S9) is
 simulated by the test with the same key format; AuthBoundry is a local instance, not a deployed one.
 
-## What remains after S8
+## Deploying one organizational eve
 
-- **The FeltKit organizational client (S9)**: applications signing person assertions with their own keys (a JWKS by
-  `kid`) and delivering through `eve:deliver`.
-- **Key rotation and discovery**: connection keys are PEM public keys set by the operator; there is no JWKS fetch.
-- **Per-connection model policy**: one model binding serves every connection.
-- **A published AppBoundry** serving `agents@1`, `sessions@1`, `model@1`, `capabilities@1` and `connections@1`, so eve's CI can
-  verify and run the artifact.
-- **A supported compile entry in eve.** The producer imports `dist/src/compiler/compile-agent.js`, which `eve` does not
-  export.
-- **The cold start per session lane** (about 8 s on Node 26): every new conversation, and every conversation after
-  its idle window, waits for it. The host also warms one instance when it opens (7.8 s), and the first lane still
-  starts its own (7.7 s).
-- **The tools above** that need a sandbox, provider tools, durable child sessions or the Workflow runtime.
+These are the steps the production acceptance below runs.
+
+1. Build and verify the artifact, then derive the FeltDB contract it needs:
+
+   ```sh
+   node packages/eve-appboundry/src/cli.mjs build <app> --out org-eve.app
+   appboundry artifact verify org-eve.app
+   appboundry artifact contract org-eve.app --out contract.json
+   ```
+
+2. Provision the Managed FeltDB environment with FeltDB's CLI: `feltdb init-managed --contract contract.json
+   --runtime-scopes minimal`. It promotes the contract to `production` and issues a least-privilege data key.
+3. Write the bindings. The model, capabilities and AuthBoundry each get a JSON file, with `credentialEnv`,
+   `checkCredentialEnv` and `agentCredentialEnv` naming environment variables, so no credential is in a file.
+4. Run it under a supervisor that restarts it:
+
+   ```sh
+   FELTDB_URL=… FELTDB_APPLICATION_ID=… FELTDB_ENVIRONMENT=production FELTDB_TOKEN=… \
+     appboundry run org-eve.app --state <installation> --feltdb managed --environment production \
+       --model model.json --capabilities capabilities.json --authority authority.json
+   ```
+
+5. Connect each application and issue its session:
+
+   ```sh
+   appboundry admin bootstrap --state <installation> --operator <id>
+   appboundry admin users add app.<application> --role member --type service --state <installation>
+   appboundry admin connections add <application> --principal app.<application> \
+     --capability <name> … --issuer <iss> --public-key <key.pem> --state <installation>
+   appboundry admin sessions issue --user app.<application> --state <installation>
+   ```
+
+6. The application then calls `POST /api/action/eve:deliver` and `eve:cancel` with that session and a signed
+   assertion for its person.
+
+`appboundry admin connections disconnect | reconnect | revoke <application>` changes a connection at once.
+`appboundry admin status` shows the lanes that owe work and the capability calls with an unknown outcome.
+
+## Production acceptance on Managed FeltDB
+
+`test/acceptance.test.mjs` runs one organizational eve the supported way and checks that it stays one coherent,
+isolated, recoverable agent under shared use. It needs `FELTDB_REPO`, a rkendel1/flow_db checkout with
+`feltdb-server` built, as well as the engine and the AppBoundry checkout.
+
+The deployment:
+
+- **Storage**: a Managed FeltDB environment, an auth-on `feltdb-server` provisioned with FeltDB's CLI from the contract
+  that `appboundry artifact contract` derives from the artifact.
+- **Runtime**: `appboundry run --feltdb managed --environment production`, with the model, capability and AuthBoundry
+  bindings in files and every credential (the FeltDB data key, the model key, the capability and authority
+  credentials) in environment variables.
+- **Operation**: `appboundry admin` bootstraps an operator, adds the applications' service users and connections, and
+  issues their sessions.
+- **Applications**: `meetings`, `planner` and `notes` call `POST /api/action/eve:deliver` and `eve:cancel` over HTTP,
+  with signed person assertions. `meetings` and `planner` contribute `repo.changes.get`; `notes` contributes nothing.
+  Alice and Paula hold AuthBoundry grants; Victor holds none.
+- **Restarts**: as a supervisor would. A runtime refused while a killed one's lease runs (`STATE_LOCKED`) is started
+  again.
+
+The tests run in order on the one deployment:
+
+| Test                   | What it shows                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| one organizational eve | three connections, one `org-eve`; conversations continue in their sessions; the ledger shows `org-eve` acting for the planner's person                                                                                                                                                                                                          |
+| isolation              | another application's lane, another application's signature, a replayed assertion and an unauthenticated call are refused; a person without a grant and an application without the capability reach no provider; nothing leaks between conversations; a revoked connection is refused                                                           |
+| concurrency            | five conversations of two applications and three people at once, six children; each parent gets exactly its own children's results, each exactly once                                                                                                                                                                                           |
+| `SIGKILL` mid-work     | a parent with a held child model call and a hanging capability call, and a second application's parent with a held child, killed; after the restart every conversation completes, each child's task is delivered and settles once, completed work is not repeated, and the uncertain capability call is recorded `unknown` and never sent again |
+| cancellation           | a parent's model call, a queued delivery, a child's capability call, a parent waiting on one finished and one running child, a race with completion, a host death after the cancellation's intent is stored and one between the interruption and the settlement; other applications keep working; cancelled children are never resumed          |
+| continuity             | after a planned restart the same `org-eve` serves both applications, history is kept and extended, a cancelled conversation can be used again, the revocation holds, and no credential appears in any output, file, status or backup                                                                                                            |
+
+The evidence is the operator's own: `appboundry admin status` and `appboundry admin export`. Nothing reads the
+environment behind the host.
+
+### Measured
+
+Measured in one run on a 4 vCPU Xeon @ 2.10 GHz with Node v26.13.1. The model and the capability provider are local
+test servers, so these numbers measure the host, the guest and Managed FeltDB on loopback, not model latency or
+production cost.
+
+| What                                                                 | Measured                                                                                                                                         |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Provision the managed environment (contract, `init-managed`)         | 1.9 s                                                                                                                                            |
+| Cold start to serving (`appboundry run`)                             | 12.2 s                                                                                                                                           |
+| First delivery, a new conversation with one child                    | 13.9 s, mostly instance starts of about 9.5 s                                                                                                    |
+| Warm delivery                                                        | 1.2 s                                                                                                                                            |
+| Five conversations and six children at once                          | 26.9 s wall                                                                                                                                      |
+| `SIGKILL` to serving again (the dead runtime's lease runs out first) | 36.1 s                                                                                                                                           |
+| `SIGKILL` to every conversation recovered                            | 53.1 s                                                                                                                                           |
+| Planned restart to serving                                           | 10.6 s                                                                                                                                           |
+| Restoring a conversation of two sessions on a new instance           | 1.0 s                                                                                                                                            |
+| Cancelling: the running work stops                                   | 138-184 ms (model call, capability call, waiting on children)                                                                                    |
+| Cancelling: the cancel function has settled the lane                 | 10.3-12.6 s, mostly the new instance's start                                                                                                     |
+| Runtime memory (RSS)                                                 | 690 MB after concurrent work (peak 1,489 MB), 875 MB busy, 422 MB after the lanes are released                                                   |
+| Instances after release                                              | 1 (the host's warm instance); 3 lane instances started and released                                                                              |
+| Stored after the whole battery (export)                              | 798 KB: transcripts 403 KB in 656 lines, sessions 335 KB in 39 records, model-call ledger 38 KB in 82 records, outbound ledger 5 KB in 4 records |
+
+Every new conversation, and every conversation after its idle window, pays an instance start. A cancellation that
+arrives while the conversation's instance is still starting stops it when the start ends, and no guest code runs
+before then.
+
+## What remains
+
+Ranked by what they risk for the service:
+
+1. **Unbounded growth.** Transcripts, session records, the model-call ledger, the outbound ledger and the used
+   assertion ids (one per delivery, kept past their expiry) have no retention; the battery stored about 800 KB for
+   some thirty conversations. A long-running deployment needs a
+   retention or archive policy before its storage is sized.
+2. **One runtime, and up to 30 s of lease after a crash.** Managed FeltDB serves one AppBoundry runtime per
+   environment. A runtime killed without stopping holds its lease for up to 30 s, and the supervisor must restart the
+   replacement until it gets the lease; nothing fails over.
+3. **Unknown outcomes need a person.** `admin status` counts capability calls with an unknown outcome, but there is no
+   operator command to reconcile one with the provider.
+4. **Instance starts dominate latency.** Every new conversation, every conversation after its idle window, and every
+   cancellation's settlement waits for an instance start (about 9.5 s here). A cancellation that arrives during a
+   start stops the work when the start ends.
+5. **What was exercised locally only.** The Managed FeltDB authority is FeltDB's own `feltdb-server`, provisioned as
+   the managed service is, on loopback; AuthBoundry is `@authboundry/local`; the model and the provider are test
+   servers. Neither the hosted Managed FeltDB service nor a deployed AuthBoundry, nor any private-cloud, on-premises or
+   model-residency configuration, has been tested.
+6. **The FeltKit organizational client (S9)**: applications signing person assertions with their own keys (a JWKS by
+   `kid`); connection keys are PEM public keys set by the operator, with no rotation or discovery.
+7. **Per-connection model policy**: one model binding serves every connection.
+8. **A published AppBoundry** serving the interfaces above, so eve's CI can verify and run the artifact, and a
+   supported compile entry in eve (the producer imports `dist/src/compiler/compile-agent.js`, which `eve` does not
+   export).
+9. **The tools above** that need a sandbox, provider tools or the Workflow runtime.

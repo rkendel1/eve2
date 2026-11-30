@@ -117,6 +117,7 @@ describe("producing the organization's agent", { skip: needsEngine, timeout: 600
       interfaces: {
         actions: 1,
         agents: 1,
+        concurrency: 1,
         connections: 1,
         identity: 1,
         model: 1,

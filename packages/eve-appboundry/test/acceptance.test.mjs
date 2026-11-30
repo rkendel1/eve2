@@ -152,17 +152,24 @@ describe(
         );
       }
     }
-    function assertCancelled(stored) {
+    function assertCancelled(stored, lane, backup, running = []) {
+      assert.ok(
+        stored.parent,
+        `${lane} is stored (lanes: ${[...new Set(backup.records("_appboundry_agent_sessions").map((doc) => doc.lane))].join(", ")})`,
+      );
       const outcomes = ofType(stored.parent.facts, "turn.settled").map((f) => f.data.outcome);
       assert.equal(outcomes.at(-1), "cancelled", JSON.stringify(outcomes));
-      for (const child of stored.children) {
+      for (const child of stored.children)
         assert.equal(ofType(child.facts, "turn.settled").length, 1, "each child's turn ends once");
-        assert.notEqual(
-          ofType(child.facts, "turn.settled")[0].data.outcome,
-          "completed",
-          "no child runs on after the cancellation",
+      const settled = Object.fromEntries(
+        ofType(stored.parent.facts, "call.settled").map((f) => [f.data.callId, f.data.outcome]),
+      );
+      for (const name of running)
+        assert.equal(
+          settled[`call_${name}`],
+          "interrupted",
+          `${lane}: ${name}, running at the cancellation, is interrupted (${JSON.stringify(settled)})`,
         );
-      }
     }
 
     it("serves three connected applications and their people as one organizational eve", async () => {
@@ -336,10 +343,14 @@ describe(
       const done = value(await ask("planner", "user:paula", "done-before", []));
       const doneRequests = model.requests.length;
       const sent13 = requested(13);
+      const before = { bob: childCalls("bob"), erin: childCalls("erin") };
       void ask("meetings", "user:alice", "crash", ["bob", "dan"]).catch(() => undefined);
       void ask("planner", "user:paula", "crash", ["erin"]).catch(() => undefined);
       await until(
-        () => childCalls("bob") >= 1 && childCalls("erin") >= 1 && requested(13) === sent13 + 1,
+        () =>
+          childCalls("bob") > before.bob &&
+          childCalls("erin") > before.erin &&
+          requested(13) === sent13 + 1,
         120_000,
       );
       assert.deepEqual((await work_()).agentLanes, { open: 2, cancelling: 0, failed: 0 });
@@ -381,7 +392,6 @@ describe(
     });
 
     it("cancels active and queued work out of band, through host deaths, and leaves other applications working", async () => {
-      // An active model call: the parent's first model call is held.
       const held = gate();
       model.firstGates.push(held);
       const running = ask("meetings", "user:alice", "cancel-model", ["bob"]);
@@ -400,7 +410,6 @@ describe(
       assert.equal((await queued).error?.code, "CANCELLED");
       held.open();
 
-      // An active capability call, while another application keeps working.
       hang.add(13);
       const sent13 = requested(13);
       const capability = ask("planner", "user:paula", "cancel-capability", ["dan"]);
@@ -420,11 +429,11 @@ describe(
       );
       hang.delete(13);
 
-      // A parent waiting on two children, one done and one running; then a race with completion.
       const frank = gate();
       model.childGates.set("frank", frank);
+      const frankBefore = childCalls("frank");
       const waiting = ask("planner", "user:paula", "cancel-children", ["erin", "frank"]);
-      await until(() => childCalls("frank") >= 1, 60_000);
+      await until(() => childCalls("frank") > frankBefore, 60_000);
       await new Promise((r) => setTimeout(r, 500));
       t = performance.now();
       const ended = waiting.then(() => performance.now());
@@ -443,11 +452,11 @@ describe(
       assert.ok(raced.ok || raced.error?.code === "CANCELLED", JSON.stringify(raced));
       assert.equal(raceCancel.ok, true, JSON.stringify(raceCancel));
 
-      // A host death after the cancellation's intent is stored, and one between interruption and settlement.
       const bob = gate();
       model.childGates.set("bob", bob);
+      const bobBefore = childCalls("bob");
       void ask("meetings", "user:alice", "death-intent", ["bob"]).catch(() => undefined);
-      await until(() => childCalls("bob") >= 1, 60_000);
+      await until(() => childCalls("bob") > bobBefore, 60_000);
       const bobCalls = childCalls("bob");
       void cancel("meetings", "user:alice", "death-intent").catch(() => undefined);
       await until(async () => (await work_()).agentLanes.cancelling >= 1, 30_000);
@@ -456,8 +465,9 @@ describe(
       model.childGates.set("erin", erin);
       await d.start();
       await settledWork();
+      const erinBefore = childCalls("erin");
       const midRun = ask("planner", "user:paula", "death-mid", ["erin"]);
-      await until(() => childCalls("erin") >= 1, 60_000);
+      await until(() => childCalls("erin") > erinBefore, 60_000);
       const erinCalls = childCalls("erin");
       void cancel("planner", "user:paula", "death-mid").catch(() => undefined);
       assert.equal((await midRun).error?.code, "CANCELLED");
@@ -475,13 +485,18 @@ describe(
       assert.equal(childCalls("frank"), frankCalls, "a late answer revives nothing");
 
       const backup = await d.export();
-      for (const lane of [
-        "meetings.cancel-model",
-        "planner.cancel-children",
-        "meetings.death-intent",
-        "planner.death-mid",
+      for (const [lane, running] of [
+        ["meetings.cancel-model", []],
+        ["planner.cancel-children", ["frank"]],
+        ["meetings.death-intent", ["bob"]],
+        ["planner.death-mid", ["erin"]],
       ])
-        assertCancelled(conversationIn(backup, lane));
+        assertCancelled(conversationIn(backup, lane), lane, backup, running);
+      assert.equal(
+        conversationIn(backup, "meetings.cancel-model").children.length,
+        0,
+        "no child was started",
+      );
       assert.equal(requested(13), sent13 + 1, "the cancelled capability call is never resent");
       assert.ok(
         backup
@@ -568,9 +583,9 @@ describe(
             "no credential appears in output, files, status or backups",
           );
       assert.deepEqual(
-        readdirSync(d.state),
-        ["appboundry-state.json"],
-        "the installation holds only its binding",
+        readdirSync(d.state).sort(),
+        ["appboundry-runtime.json", "appboundry-state.json"],
+        "the installation holds only its binding and the running runtime's address",
       );
     });
   },
