@@ -91,6 +91,7 @@ export const FUNCTIONS = functionsFor(false);
 export const interfacesFor = (requires, durableWork = false) => ({
   actions: 1,
   agents: durableWork ? 3 : 1,
+  concurrency: 1,
   connections: 1,
   identity: 1,
   model: 1,
