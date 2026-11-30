@@ -16,12 +16,14 @@ const storeOn = (prefix) => ({
   readSessions: async () => (await host(`${prefix}.readSessions`, {})).sessions,
 });
 let started;
-const eveFor = (durable, contract, scope) =>
+const eveFor = (durable, contract, scope, cancel = false) =>
   (started ??= loadAgent().then((agent) =>
     createEveHost({
       agent,
       ...(durable && { store: storeOn(protocol() === "appboundry" ? "sessions" : "store") }),
-      ...(scope !== undefined && { restore: { connection: scope } }),
+      ...(scope !== undefined && {
+        restore: { connection: scope, ...(cancel && { cancel: true }) },
+      }),
       models: {
         resolve: (reference) => {
           references.push(reference.id);
@@ -113,6 +115,36 @@ const settle = async () => {
   if (__EVE_APPLICATION__.durableWork && protocol() === "appboundry")
     await host("agents.settle", {});
 };
+
+async function lastOutcome(eve, connection) {
+  const session = await eve.connect(connection).resolveSession();
+  if (session === undefined) return { sessionId: null, outcome: null };
+  const reader = (await eve.runtime.getEventStream(session.id, { follow: false })).getReader();
+  let outcome = null;
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) break;
+    if (next.value.type === "turn.settled") outcome = next.value.data.outcome;
+  }
+  return { sessionId: session.id, outcome };
+}
+
+async function cancel(request) {
+  const connection = { application: request.application, conversation: request.conversation };
+  const eve = await eveFor(true, request.models, connection, true);
+  const { refused } = await eve.restoration;
+  if (refused.length > 0) {
+    throw Object.assign(
+      new Error(
+        `${request.application} conversation "${request.conversation}" has a stored session this eve cannot restore (${refused.map((r) => `${r.sessionId}: ${r.reason}`).join("; ")}); its record is left as it was, and its work is not cancelled.`,
+      ),
+      { code: "SESSION_UNRESTORABLE" },
+    );
+  }
+  await within(eve.idle(), request.idleMs ?? 540_000, "eve's idle");
+  await settle();
+  return { ...(await lastOutcome(eve, connection)), modelReferences: references.splice(0) };
+}
 
 async function resume(request) {
   const connection = { application: request.application, conversation: request.conversation };
@@ -322,10 +354,18 @@ serve({
     ...(__EVE_APPLICATION__.durableWork && {
       "eve:cancel": {
         kind: "action",
-        handler: (args, invocation) =>
-          deliver(delivery(args, invocation), (conversation) =>
-            conversation.cancel({ auth: authOf(invocation, invocation.connection.application) }),
-          ),
+        handler: (args, invocation) => {
+          const request = lane(args, invocation);
+          if (args.conversation !== undefined && args.conversation !== request.conversation) {
+            throw Object.assign(
+              new Error(
+                `session must be "${request.application}.${args.conversation}" (your conversation)`,
+              ),
+              { code: "INVALID_ARGUMENT" },
+            );
+          }
+          return cancel({ ...request, auth: authOf(invocation, request.application) });
+        },
       },
       "eve:resume": {
         kind: "action",

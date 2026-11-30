@@ -584,3 +584,79 @@ describe("a task whose authored run dies with the process", () => {
     });
   });
 });
+
+describe("cancelling an interrupted parent turn on restore", () => {
+  const cancelScope = async (host: HostUnderTest, parentId: string) => ({
+    cancel: true,
+    continuationToken: (await host.storedSessions!()).find((s) => s.sessionId === parentId)!
+      .continuationToken,
+  });
+
+  it("cancels a turn waiting on its child: no step runs, the call is interrupted, the child's turn is cancelled", async () => {
+    const current = scenario();
+    const [child] = current.helpers;
+    child!.reply = HANG;
+    await withParent("cancel-waiting", current, async (host, parentId) => {
+      await parentStep(current, "working");
+      await vi.waitFor(() => expect(child!.calls).toHaveLength(1));
+      const scope = await cancelScope(host, parentId);
+      const [parentCalls, childCalls] = [current.parentCalls.length, child!.calls.length];
+      await host.restart!({ scope });
+      const events = await settledTurn(host, parentId);
+      expect(ofType(events, "turn.settled")).toMatchObject([{ data: { outcome: "cancelled" } }]);
+      expect(ofType(events, "call.settled")).toMatchObject([
+        { data: { callId: "call-bob", outcome: "interrupted" } },
+      ]);
+      const [kid] = await children(host, parentId);
+      await vi.waitFor(async () => {
+        expect(ofType(await recorded(host.runtime, kid!), "turn.settled")).toMatchObject([
+          { data: { outcome: "cancelled" } },
+        ]);
+      });
+      expect(current.parentCalls).toHaveLength(parentCalls);
+      expect(child!.calls).toHaveLength(childCalls);
+      expect(await violations(host.runtime, parentId)).toEqual([]);
+    });
+  });
+
+  it("cancels a turn whose step was running, without calling the model again", async () => {
+    const current = scenario();
+    const [child] = current.helpers;
+    child!.reply = HANG;
+    current.holdWorking = 1;
+    await withParent("cancel-mid-step", current, async (host, parentId) => {
+      await parentStep(current, "working");
+      const scope = await cancelScope(host, parentId);
+      const parentCalls = current.parentCalls.length;
+      await host.restart!({ scope });
+      const events = await settledTurn(host, parentId);
+      expect(ofType(events, "turn.settled")).toMatchObject([{ data: { outcome: "cancelled" } }]);
+      expect(current.parentCalls).toHaveLength(parentCalls);
+      expect(
+        ofType(events, "call.settled").filter((e) => e.data.callId === "call-bob"),
+      ).toHaveLength(1);
+    });
+  });
+
+  it("starts no child when cancelled after the dispatch intent and before the run", async () => {
+    const current = scenario();
+    await withParent(
+      "cancel-before-run",
+      current,
+      async (host, parentId) => {
+        const scope = await cancelScope(host, parentId);
+        await host.restart!({ scope });
+        const events = await settledTurn(host, parentId);
+        expect(ofType(events, "turn.settled")).toMatchObject([{ data: { outcome: "cancelled" } }]);
+        expect(await children(host, parentId)).toEqual([]);
+        expect(current.helpers[0]!.calls).toHaveLength(0);
+      },
+      (host) => {
+        void host.crashAt!({
+          at: parentRecord((record) => record.openTurn?.dispatched !== undefined),
+          landed: true,
+        });
+      },
+    );
+  });
+});

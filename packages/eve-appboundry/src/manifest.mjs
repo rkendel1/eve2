@@ -29,7 +29,7 @@ const delivery = (extra, required) => ({
   },
 });
 
-const DURABLE = { resume: "eve:resume" };
+const DURABLE = { resume: "eve:resume", cancel: "eve:cancel" };
 
 export const functionsFor = (durableWork) => [
   {
@@ -59,8 +59,11 @@ export const functionsFor = (durableWork) => [
           kind: "action",
           access: DELIVER_PERMISSION,
           description:
-            "Cancels the agent's current turn in one application's conversation, with the work it started.",
-          args: delivery({}, []),
+            "Cancels the agent's work in one application's conversation: the host stops what is running and the turn and the agents it started end cancelled.",
+          args: {
+            ...delivery({}, []),
+            required: ["session"],
+          },
           timeoutMs: 600_000,
           agent: { session: "session", actor: "assertion", ...DURABLE },
         },
@@ -87,7 +90,7 @@ export const FUNCTIONS = functionsFor(false);
 
 export const interfacesFor = (requires, durableWork = false) => ({
   actions: 1,
-  agents: durableWork ? 2 : 1,
+  agents: durableWork ? 3 : 1,
   connections: 1,
   identity: 1,
   model: 1,
