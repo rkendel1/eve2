@@ -322,7 +322,20 @@ export async function reattachAgentTask(
     }
   })();
 
-  const settled = await settledChildTurn(child, host, stop.signal);
+  let settled: Awaited<ReturnType<typeof settledChildTurn>>;
+  try {
+    settled = await settledChildTurn(child, host, stop.signal);
+  } catch (error) {
+    await finish({
+      error: normalizeSerializableError(
+        new Error(
+          `eve restarted while the ${task.toolName} task ran, and could not read the agent's session ${child.sessionId} (${error instanceof Error ? error.message : String(error)}). eve did not start the agent again. This task has ended; to retry, call ${task.toolName} without taskId.`,
+        ),
+      ),
+      status: "failed",
+    });
+    return;
+  }
   if (settled === undefined) {
     await host.cancelChildTurn(child.sessionId).catch(() => {});
     await finish({ reason: String(stop.signal.reason ?? ""), status: "cancelled" });

@@ -254,6 +254,26 @@ describe("durable child sessions on the in-process host with a durable store", (
     });
   });
 
+  it("fails the call explicitly when the parent records the child it sent to but the child's session is gone", async () => {
+    const current = script();
+    current.child = HANG;
+    await withParentAndChild("reattach-lost-child", current, async (host, parentId) => {
+      const childId = await childOf(host, parentId);
+      await vi.waitFor(
+        async () => {
+          expect(current.childCalls).toHaveLength(1);
+          expect(ofType(await recorded(host.runtime, parentId), "child.sent")).toHaveLength(1);
+        },
+        { interval: 20, timeout: 10_000 },
+      );
+      await host.restart!({ beforeStart: async () => host.forgetSession!(childId) });
+      const [settled] = await agentCallSettlements(host, parentId);
+      expect(settled).toMatchObject({ data: { callId: "call-agent", outcome: "failed" } });
+      expect(JSON.stringify(settled)).toContain(`could not read the agent's session ${childId}`);
+      expect(current.childCalls).toHaveLength(1);
+    });
+  });
+
   it("fails the call explicitly when no record links the task to a child, and starts no new child", async () => {
     const current = script();
     current.child = HANG;

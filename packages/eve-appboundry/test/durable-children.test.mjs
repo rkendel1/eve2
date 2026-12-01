@@ -275,9 +275,12 @@ describe(
       await settledAll(second);
       await second.close();
       const after = await conversation(config.state, "meetings.missing");
+      const linked = ofType(after.parent.facts, "child.sent").length > 0;
       assert.match(
         finalReply(after.parent.facts),
-        /failed: .*could not confirm whether the agent received it/,
+        linked
+          ? new RegExp(`failed: .*could not read the agent's session ${child.sessionId}`)
+          : /failed: .*could not confirm whether the agent received it/,
       );
       assert.equal(after.children.length, 0, "no new child is created");
       assert.equal(model.childCalls.get("bob"), 1);
