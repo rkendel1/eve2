@@ -164,7 +164,7 @@ export function assertExactlyOnce({ parent, children }, helpers, model) {
   }
   assert.equal(ofType(parent.facts, "task.started").length, helpers.length, "one task per helper");
   assert.equal(children.length, helpers.length, "one child session per helper");
-  let abandoned = 0;
+  let recorded = 0;
   for (const child of children) {
     assert.equal(
       ofType(child.facts, "delivery.admitted").length,
@@ -172,14 +172,31 @@ export function assertExactlyOnce({ parent, children }, helpers, model) {
       "each child receives its task once",
     );
     assert.equal(ofType(child.facts, "turn.settled").length, 1, "each child's turn settles once");
-    abandoned += ofType(child.facts, "model.settled").filter(
-      (f) => f.data.outcome === "abandoned",
-    ).length;
+    const started = ofType(child.facts, "model.started").map((f) => f.data.runId);
+    const settled = ofType(child.facts, "model.settled");
+    assert.deepEqual(
+      settled.map((f) => f.data.runId),
+      [...new Set(started)],
+      "each recorded model run settles once",
+    );
+    assert.ok(
+      settled.every((f) => f.data.outcome === "abandoned" || f.data.outcome === "completed"),
+      `each model run is completed, or abandoned by a host death (${settled.map((f) => f.data.outcome).join(", ")})`,
+    );
+    const [reply] = ofType(child.facts, "turn.settled").at(-1).data.reply ?? [];
+    assert.equal(
+      settled.at(-1)?.data.outcome === "completed" &&
+        reply?.startsWith(`${settled.at(-1).data.runId}.`),
+      true,
+      "the child's reply comes from its last model run",
+    );
+    recorded += started.length;
   }
   const childModelCalls = helpers.reduce((sum, name) => sum + (model.childCalls.get(name) ?? 0), 0);
   assert.ok(childModelCalls >= helpers.length, "every child called its model");
-  assert.ok(
-    childModelCalls <= helpers.length + abandoned,
-    `every child model call is accounted for by its reply or an abandoned attempt (${childModelCalls} calls, ${abandoned} abandoned)`,
+  assert.equal(
+    childModelCalls,
+    recorded,
+    `every model call a child made is recorded in its stream (${childModelCalls} calls, ${recorded} recorded)`,
   );
 }
