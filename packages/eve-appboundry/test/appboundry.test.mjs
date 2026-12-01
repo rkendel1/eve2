@@ -61,7 +61,7 @@ describe(
         );
         assert.match(
           result.stdout,
-          /program loaded in the guest: 19 functions match the manifest \(eve-appboundry\/[\d.]+\)/,
+          /program loaded in the guest: 33 functions match the manifest \(eve-appboundry\/[\d.]+\)/,
         );
       });
     }
