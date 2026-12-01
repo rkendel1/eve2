@@ -18,13 +18,14 @@ const host = await ArtifactHost.open({
   modelBinding: config.modelBinding,
   capabilityBindings: config.capabilityBindings,
   ...(config.authority ? { authority: config.authority } : {}),
+  ...(process.env.EVE_GUEST_SNAPSHOT === "1" ? { guestSnapshot: true } : {}),
   logger: {
     info() {},
     warn: (message) => say({ warn: message }),
     error: (message) => say({ error: message }),
   },
 });
-say({ opened: true, pid: process.pid });
+say({ opened: true, pid: process.pid, snapshot: (await host.status()).runtime.guests.snapshot });
 for await (const line of createInterface({ input: process.stdin })) {
   const command = JSON.parse(line);
   if (command.op === "call") {
