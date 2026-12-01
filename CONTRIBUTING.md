@@ -285,6 +285,29 @@ The release workflow classifies from the immutable commit that introduced the ch
 
 The published packages contain only their own release notes in `CHANGELOG.md`, with a link to the full changelog at that release's tag. Packing fails if the package version has no changelog entry. Git preview builds use the base version's notes, identify them as such, and link to the source commit when it contains that version's newest notes. Use `pnpm pack` in the package directory; the build stages the package without modifying the repository changelog.
 
+### Publishing the @appport packages
+
+This fork publishes `eve` as `@appport/eve` and the FeltDB World as
+`@appport/eve-world-feltdb`. Do not use `pnpm release` or `changeset publish`:
+they publish the workspace name `eve`, which the fork cannot publish.
+
+1. Version and write the changelogs with `changeset version`, set the versions
+   you want if they differ from the bump, and commit to `main`. Packing fails
+   if the package directory has uncommitted changes or the version has no
+   changelog entry.
+2. Put `NPM_TOKEN` in `.env.local`. It needs read-write access to `@appport`
+   and must not require a one-time password.
+3. From `main`, publish each package. Each command builds, packs the
+   committed tree, installs the tarball in a clean directory, then publishes:
+
+   ```sh
+   pnpm publish:packages -- --package world-feltdb
+   pnpm publish:packages -- --package eve
+   ```
+
+   Add `--dry-run` to do everything except publish. Pass `--version <x.y.z>`
+   to publish a version other than the one in `package.json`.
+
 ## Developer Certificate of Origin (DCO)
 
 We do not require a CLA. Instead, all contributions are made under the
