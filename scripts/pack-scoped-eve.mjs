@@ -32,6 +32,28 @@ const dirty = execFileSync("git", ["status", "--porcelain", "--", entry.director
 }).trim();
 if (dirty) throw new Error(`${entry.directory} has uncommitted changes; pack a commit:\n${dirty}`);
 
+const catalog = new Map();
+{
+  const lines = (await readFile("pnpm-workspace.yaml", "utf8")).split("\n");
+  const start = lines.indexOf("catalog:");
+  for (const line of lines.slice(start + 1)) {
+    if (line && !line.startsWith(" ")) break;
+    const entryMatch = /^\s+"?([^":]+)"?:\s*"?([^"\s#]+)"?/u.exec(line);
+    if (entryMatch) catalog.set(entryMatch[1], entryMatch[2]);
+  }
+}
+function resolveCatalog(dependencies) {
+  if (!dependencies) return dependencies;
+  return Object.fromEntries(
+    Object.entries(dependencies).map(([dependency, range]) => {
+      if (range !== "catalog:") return [dependency, range];
+      const resolved = catalog.get(dependency);
+      if (!resolved) throw new Error(`${dependency} is not in the pnpm-workspace.yaml catalog.`);
+      return [dependency, resolved];
+    }),
+  );
+}
+
 const work = await mkdtemp(join(tmpdir(), "eve-scoped-"));
 try {
   const files =
@@ -54,6 +76,11 @@ try {
     `${JSON.stringify(
       {
         ...(files ? published : manifest),
+        ...Object.fromEntries(
+          ["dependencies", "peerDependencies", "optionalDependencies"]
+            .filter((field) => (files ? published : manifest)[field])
+            .map((field) => [field, resolveCatalog((files ? published : manifest)[field])]),
+        ),
         name,
         version,
         repository: {
