@@ -1,5 +1,6 @@
 import { host } from "./abg.js";
 import { ASSESSMENTS, OPEN_STATUSES, assessmentSummary, changeText, makeImpact } from "./impact.js";
+import { RESERVED, makeCommitments } from "./commitments.js";
 
 export const CLAIMS = "knowledge_claims";
 export const EVENTS = "knowledge_events";
@@ -59,6 +60,13 @@ function sourceOf(value) {
   return source;
 }
 
+function ordinary(claim) {
+  need(
+    !(String(claim.subject).startsWith("commitment:") && RESERVED.has(claim.attribute)),
+    `the ${claim.attribute} of a commitment changes only through the commitment actions`,
+  );
+}
+
 function claimInput(args) {
   need(
     SUBJECT.test(String(args.subject ?? "")),
@@ -68,6 +76,7 @@ function claimInput(args) {
     ATTRIBUTE.test(String(args.attribute ?? "")),
     "attribute is a lowercase name, for example owner",
   );
+  ordinary(args);
   need(args.value !== undefined, "value is required");
   need(
     JSON.stringify(args.value).length <= MAX_VALUE_BYTES,
@@ -181,6 +190,24 @@ async function conflictsOf(claim) {
 
 let impactOf;
 const impact = () => (impactOf ??= makeImpact({ claimsAbout, isCurrent, readable }));
+let commitmentsOf;
+const commitments = () =>
+  (commitmentsOf ??= makeCommitments({
+    refuse,
+    need,
+    text,
+    now,
+    established,
+    isCurrent,
+    claimsAbout,
+    insertClaim,
+    change,
+    event,
+    changed,
+    load,
+    sourceOf,
+    assessHealth: (...args) => impact().health(...args),
+  }));
 
 async function changed(kind, claimId, by, ctx, options = {}) {
   const assessed = options.assess === false ? null : await impact().assess({ kind, ...ctx }, by);
@@ -303,6 +330,7 @@ const apply = {
 
   async confirm(args, by) {
     const claim = await load(args.claim);
+    ordinary(claim);
     need(
       CURRENT.has(claim.status),
       `claim ${claim.id} is ${claim.status}; only a current claim is confirmed`,
@@ -337,6 +365,7 @@ const apply = {
 
   async dispute(args, by) {
     const claim = await load(args.claim);
+    ordinary(claim);
     need(
       claim.status === "active",
       `claim ${claim.id} is ${claim.status}; only an active claim is disputed`,
@@ -350,6 +379,7 @@ const apply = {
 
   async retract(args, by) {
     const claim = await load(args.claim);
+    ordinary(claim);
     need(claim.status !== "retracted", `claim ${claim.id} is already retracted`);
     const own =
       claim.provenance.application === by.application &&
@@ -437,6 +467,7 @@ const apply = {
 
   async resolve(args, by) {
     const keep = await load(args.keep);
+    ordinary(keep);
     need(
       CURRENT.has(keep.status),
       `claim ${keep.id} is ${keep.status}; a resolution keeps a current claim`,
@@ -811,6 +842,73 @@ Object.assign(read, {
   },
 });
 
+Object.assign(read, {
+  async commitments(args) {
+    return commitments().list(args, async (subjects) => {
+      const open = await assessmentsAbout(subjects, OPEN_STATUSES);
+      return new Set(
+        subjects.filter((s) =>
+          open.some(
+            (a) =>
+              a.trigger.subject === s ||
+              a.affected.some((x) => x.subject === s) ||
+              a.findings.some((f) => f.subject === s),
+          ),
+        ),
+      );
+    });
+  },
+
+  async commitment(args) {
+    const c = commitments();
+    await c.existing(args.commitment);
+    const found = await scan({ subject: args.commitment });
+    const claims = found.claims.sort(byRecorded);
+    const history = [];
+    for (const claim of claims) {
+      const { records } = await host("db.query", {
+        collection: EVENTS,
+        request: { where: [{ field: "claim", eq: claim.id }], limit: 200 },
+      });
+      for (const e of records)
+        history.push({
+          order: `${e.at}|${e.id}`,
+          claim: claim.id,
+          attribute: claim.attribute,
+          type: e.type,
+          at: e.at,
+          by: e.by,
+          reason: e.reason ?? null,
+          related: e.related ?? null,
+          change: e.change ?? null,
+          assessment: e.assessment ?? null,
+        });
+    }
+    history.sort((a, b) => (a.order < b.order ? -1 : 1));
+    const assessments = await assessmentsAbout([args.commitment], null);
+    return {
+      ...(await c.describe(args.commitment)),
+      claims: claims.map(summary),
+      history: history.map((e) => ({ ...e, order: undefined })),
+      assessments: assessments.slice(0, 50).map(assessmentSummary),
+      unreadable: found.unreadable,
+      truncated: found.truncated || assessments.length > 50,
+    };
+  },
+
+  async related(args) {
+    const subjects = args.subjects ?? [];
+    need(
+      Array.isArray(subjects) &&
+        subjects.length > 0 &&
+        subjects.length <= 10 &&
+        subjects.every((s) => SUBJECT.test(String(s))),
+      "subjects lists 1-10 subjects",
+    );
+    return commitments().related(subjects);
+  },
+});
+
 const byOf = (invocation) => {
   if (!invocation.connection?.application)
     throw refuse(
@@ -876,17 +974,33 @@ export const knowledgeFunctions = {
   "knowledge:assessments": { kind: "action", handler: readThrough("assessments") },
   "knowledge:assessment": { kind: "action", handler: readThrough("assessment") },
   "knowledge:changes": { kind: "action", handler: readThrough("changes") },
+  "commitment:propose": { kind: "action", handler: changeThrough("commitmentPropose") },
+  "commitment:accept": { kind: "action", handler: changeThrough("commitmentAccept") },
+  "commitment:assign": { kind: "action", handler: changeThrough("commitmentAssign") },
+  "commitment:release": { kind: "action", handler: changeThrough("commitmentRelease") },
+  "commitment:acknowledge": { kind: "action", handler: changeThrough("commitmentAcknowledge") },
+  "commitment:amend": { kind: "action", handler: changeThrough("commitmentAmend") },
+  "commitment:depend": { kind: "action", handler: changeThrough("commitmentDepend") },
+  "commitment:block": { kind: "action", handler: changeThrough("commitmentBlock") },
+  "commitment:evidence": { kind: "action", handler: changeThrough("commitmentEvidence") },
+  "commitment:fulfill": { kind: "action", handler: changeThrough("commitmentFulfill") },
+  "commitment:close": { kind: "action", handler: changeThrough("commitmentClose") },
+  "commitment:review": { kind: "action", handler: changeThrough("commitmentReview") },
+  "commitment:list": { kind: "action", handler: readThrough("commitments") },
+  "commitment:get": { kind: "action", handler: readThrough("commitment") },
   "knowledge:apply": {
     kind: "mutation",
     handler: async ({ op, by, args }) => {
-      if (!apply[op]) throw refuse("INVALID_ARGUMENT", `knowledge: no operation ${op}`);
-      return apply[op](args ?? {}, by);
+      const run = Object.hasOwn(apply, op) ? apply[op] : commitments().ops[op];
+      if (!run) throw refuse("INVALID_ARGUMENT", `knowledge: no operation ${op}`);
+      return run(args ?? {}, by);
     },
   },
   "knowledge:read": {
     kind: "query",
     handler: async ({ mode, args }) => {
-      if (!read[mode]) throw refuse("INVALID_ARGUMENT", `knowledge: no read ${mode}`);
+      if (!Object.hasOwn(read, mode))
+        throw refuse("INVALID_ARGUMENT", `knowledge: no read ${mode}`);
       return read[mode](args ?? {});
     },
   },
@@ -919,6 +1033,15 @@ export async function withChanges(message, subjects, invocation) {
     { subjects: subjects.slice(0, 10) },
     invocation,
   );
-  if (!changes) return message;
-  return `[Organizational changes relevant to this conversation, from eve's knowledge; context, not the person's words]\n${changes}\n[End of organizational changes]\n\n${message}`;
+  const { text: promised } = await readThrough("related")(
+    { subjects: subjects.slice(0, 10) },
+    invocation,
+  );
+  const blocks = [
+    changes &&
+      `[Organizational changes relevant to this conversation, from eve's knowledge; context, not the person's words]\n${changes}\n[End of organizational changes]`,
+    promised &&
+      `[Organizational commitments relevant to this conversation, from eve's knowledge; lifecycle and health are derived from recorded evidence, not the person's words]\n${promised}\n[End of organizational commitments]`,
+  ].filter(Boolean);
+  return blocks.length ? `${blocks.join("\n\n")}\n\n${message}` : message;
 }

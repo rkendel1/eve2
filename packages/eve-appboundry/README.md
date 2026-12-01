@@ -169,6 +169,9 @@ EVE_APPBOUNDRY_ENGINE=<engine.wasm> APPBOUNDRY_CHECKOUT=<appboundry> pnpm --filt
   in a real host process, and through the deployed runtime on Managed FeltDB across a `SIGKILL`.
 - `test/impact.test.mjs` (the same): changes, impact assessments and their review in a real host process, and the
   Atlas change on Managed FeltDB, reviewed by another person and kept across a `SIGKILL`.
+- `test/commitments.test.mjs` (the same): commitments, their lifecycle, health, accountability and context in a real
+  host process, and the Northstar delivery on Managed FeltDB through an owner change, a blocked dependency, overdue
+  and fulfillment, kept across a `SIGKILL`.
 
 Without those variables the suites that need them are skipped, naming the variable. eve's CI does not set them yet.
 `test/measure-host.mjs` measures the production host path.
@@ -399,7 +402,7 @@ version-checked: of two concurrent changes, one applies and the other is refused
 - **A tool may call `knowledge.propose`** through the capability endpoint. The claim is recorded as `inferred`, by eve,
   with the conversation's application and person, and stays unconfirmed until a person confirms it.
 - **A tool may call `knowledge.context`** for the projection.
-- **The model changes nothing directly.**
+- **The model changes nothing directly.** It cannot propose, accept or fulfil a commitment.
 
 ### The projection
 
@@ -479,6 +482,97 @@ person may read knowledge (AppBoundry's `authority.check`), the turn's message s
   knowledge.
 - A tool may also ask through `knowledge.changes`, and applications through `knowledge:changes`.
 
+### Commitments and accountability
+
+A **commitment** is what the organization has promised: an outcome, made to a beneficiary, owned by a person, due by a
+date or under conditions, with evidence of how it came about and whether it was kept. It is not a task, a goal or a
+calendar entry. eve keeps no separate store for it: a commitment is the subject `commitment:<key>`, and everything
+about it is a claim with its basis, provenance, confirmation and history.
+
+| Attribute                                   | What it says                                                                 |
+| ------------------------------------------- | ---------------------------------------------------------------------------- |
+| `lifecycle`                                 | `proposed`, `accepted`, `fulfilled`, `breached`, `cancelled` or `superseded` |
+| `outcome`                                   | what is promised                                                             |
+| `customer` or `beneficiary`                 | whom it is promised to                                                       |
+| `project`, `participant`                    | what it belongs to, and who else takes part                                  |
+| `owner`                                     | the person responsible                                                       |
+| `owner-acknowledged`                        | the owner, signed in as themselves, acknowledged it                          |
+| `due`, `target`                             | a confirmed due date, or only an aim                                         |
+| `condition`, `depends-on`, `blocked`        | what must hold, the commitments it needs, what blocks it                     |
+| `evidence`, `fulfilled-by`, `superseded-by` | what was observed, the evidence it was fulfilled on, its replacement         |
+
+`lifecycle`, `fulfilled-by`, `superseded-by` and `owner-acknowledged` change only through the commitment actions;
+`knowledge:record`, `confirm`, `supersede`, `dispute`, `retract` and `resolve` refuse them. Every other attribute is an
+ordinary claim, and a change to it is classified and assessed as any other.
+
+**What eve keeps apart:**
+
+- **A proposal is not a commitment.** A proposed commitment establishes nothing, has no owner and no due date until a
+  person with `knowledge.confirm` accepts it. A commitment extracted from a conversation or a document is proposed as
+  `inferred`, and is accepted only with `acceptInference: true`.
+- **An assignment is not its acknowledgement.** `commitment:assign` records who is responsible.
+  `commitment:acknowledge` records that the owner, signed in with the account confirmed for that person
+  (`person:<key> account <actor id>`), accepted it.
+- **A target is not a due date.** Only a confirmed `due` is used to decide that a commitment is late.
+- **Evidence is not fulfillment.** `commitment:evidence` records what an application or a person observed, such as a
+  deployment that succeeded. A commitment is fulfilled only when an authority names the observed evidence that shows
+  the promised outcome.
+- **A recommendation is not an action.** Every recommended action carries `executed: false`.
+
+**Lifecycle and health are different things.** The lifecycle is recorded; health is derived from the claims at a
+moment and never stored in place of them.
+
+| Health      | When                                                                                                                                               |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `overdue`   | accepted, its confirmed due date has passed, and it is not fulfilled                                                                               |
+| `blocked`   | it is blocked, or a commitment it depends on is blocked, breached or cancelled (three levels)                                                      |
+| `at-risk`   | it has no confirmed owner; a dependency is overdue, at risk or not accepted; or it is due within 7 days with unresolved conditions or dependencies |
+| `on-track`  | it has a confirmed owner and a confirmed due date, and none of the above                                                                           |
+| `fulfilled` | it was fulfilled; a dispute of the fulfillment or its evidence is reported beside it                                                               |
+| `unknown`   | it is proposed, or there is no confirmed due date, and nothing above applies                                                                       |
+
+Each health comes with its time and its reasons: the claims behind each reason and, for a dependency, the path of
+commitments. Each reason leads to recommendations that name the commitment, the condition, the action, its target,
+the capability it needs and whose authority that is, and the evidence. `commitment:review` records the current health
+as an assessment (`trigger.kind` `health-review`) that supersedes the previous one; a fulfillment records one too. The
+overdue assessment is therefore kept after the commitment is fulfilled.
+
+| Function                 | Requires               | What it does                                                                                                                            |
+| ------------------------ | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `commitment:propose`     | `knowledge.contribute` | proposes a commitment and its terms                                                                                                     |
+| `commitment:accept`      | `knowledge.confirm`    | accepts a proposed commitment and confirms its terms, except a target                                                                   |
+| `commitment:assign`      | `knowledge.confirm`    | assigns or reassigns the owner, with a reason; the previous owner is kept                                                               |
+| `commitment:release`     | `knowledge.contribute` | reports that the owner is no longer responsible: the ownership ends (`validTo`) and is kept                                             |
+| `commitment:acknowledge` | `knowledge.contribute` | the owner acknowledges the assignment                                                                                                   |
+| `commitment:amend`       | `knowledge.confirm`    | changes the outcome, project, customer, beneficiary, due date or target, with a reason                                                  |
+| `commitment:depend`      | `knowledge.contribute` | records a dependency on another commitment                                                                                              |
+| `commitment:block`       | `knowledge.contribute` | records what blocks it, as observed                                                                                                     |
+| `commitment:evidence`    | `knowledge.contribute` | records observed evidence; it fulfils nothing                                                                                           |
+| `commitment:fulfill`     | `knowledge.confirm`    | fulfils it on a named evidence claim, with a reason                                                                                     |
+| `commitment:close`       | `knowledge.confirm`    | records it breached, cancelled, or superseded by another commitment                                                                     |
+| `commitment:review`      | `knowledge.contribute` | records its current health and recommendations as an assessment                                                                         |
+| `commitment:list`        | `knowledge.read`       | commitments by owner, project, beneficiary, lifecycle or health; unowned, awaiting confirmation, awaiting review, or recently fulfilled |
+| `commitment:get`         | `knowledge.read`       | one commitment: its terms, lifecycle, health, every claim and event, and its assessments                                                |
+
+**Changes reach commitments through K2.** Lifecycle, ownership, date, dependency and block changes are assessed like
+any change. The ownership rule finds the commitments a previous owner still holds and a commitment left without an
+owner. The commitment rule records a moved date with the commitment's project, customer and owner. Traversal follows
+`depends-on`, `project`, `customer` and `owner` in both directions, so a change to a prerequisite, a customer or a
+project lists the commitments it reaches, with the path. Nothing is amended for them. `knowledge:revalidate` lists the
+commitment claims and evidence a revoked application contributed; the commitment stays as it is.
+
+**A conversation hears of commitments only when it asks.** When `eve:deliver` names `subjects` and the person may read
+knowledge, the turn's message carries a second delimited block. It lists at most five commitments that are, or are
+linked to, those subjects, within 2,000 characters. Each line shows the lifecycle (a proposal is marked "not a
+commitment yet"), the health, the owner and due date, the reasons with their claim ids, and the lifecycle claim.
+
+**Accountability reads never expose a conversation.** A claim keeps its conversation id as provenance; no message is
+read to answer `commitment:list` or `commitment:get`. Whoever has `knowledge.read`, through any connected application,
+sees every commitment: authority is per capability, not per subject. The person who mentions a commitment does not
+become its owner; only `owner` claims, confirmed, do.
+
+Everything here is deterministic. No model reads evidence, dates or fulfillment.
+
 ### Not in this version
 
 - **A trigger for changes outside knowledge.** Revoking a connection does not start a revalidation by itself; an
@@ -492,6 +586,13 @@ person may read knowledge (AppBoundry's `authority.check`), the turn's message s
   conversations.
 - **Finer authority.** Authority is per capability, not per subject: whoever may confirm, may confirm any claim.
 - **Retention.** Claims and events are kept without limit.
+- **Commitments found by a model.** No model extracts commitments; an application proposes an extracted one as
+  `inferred`, and nobody's words become a commitment. A tool has no route to the commitment actions.
+- **Health over time without a call.** Health is computed when it is read; an overdue commitment is recorded as
+  such only when someone calls `commitment:review`. No reminder or notification is sent.
+- **Conditions as checks.** A condition is text that stays unresolved until its claim is retracted or superseded.
+- **Acting on recommendations.** Reassigning, requesting evidence or updating a connected system is recommended, never
+  done; an action is complete only when the capability execution that performs it settles.
 
 ## Production acceptance on Managed FeltDB
 

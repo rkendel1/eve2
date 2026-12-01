@@ -300,14 +300,12 @@ export function makeImpact({ claimsAbout, isCurrent, readable }) {
       findings: out.findings.slice(0, MAX_FINDINGS),
       missing: out.missing,
       conflicts: out.conflicts,
-      evidence: [ctx.previous, ctx.next, ...ctx.conflicts]
-        .filter(Boolean)
-        .map((c) => ({
-          claim: c.id,
-          basis: c.basis,
-          established: established(c),
-          provenance: c.provenance,
-        })),
+      evidence: [ctx.previous, ctx.next, ...ctx.conflicts].filter(Boolean).map((c) => ({
+        claim: c.id,
+        basis: c.basis,
+        established: established(c),
+        provenance: c.provenance,
+      })),
       proposals: out.proposals.map((p) => ({ ...p, executed: false })),
       truncated: truncated || out.findings.length > MAX_FINDINGS,
       status: "open",
@@ -362,15 +360,13 @@ export function makeImpact({ claimsAbout, isCurrent, readable }) {
       missing: [],
       conflicts: [],
       evidence: [],
-      proposals: from
-        .slice(0, MAX_REVALIDATE)
-        .map((c) => ({
-          action: "revalidate",
-          target: c.id,
-          capability: "knowledge.confirm",
-          rationale: `its source ${application} is no longer trusted`,
-          executed: false,
-        })),
+      proposals: from.slice(0, MAX_REVALIDATE).map((c) => ({
+        action: "revalidate",
+        target: c.id,
+        capability: "knowledge.confirm",
+        rationale: `its source ${application} is no longer trusted`,
+        executed: false,
+      })),
       truncated: from.length > MAX_REVALIDATE || records.length >= SCAN,
       status: "open",
       reviews: [],
@@ -384,7 +380,67 @@ export function makeImpact({ claimsAbout, isCurrent, readable }) {
     return { id, superseded, claims: from.length };
   }
 
-  return { assess, revalidation, traverse };
+  async function health(h, proposals, by, why) {
+    const key = `${h.commitment}|health`;
+    const { records } = await host("db.query", {
+      collection: ASSESSMENTS,
+      request: { where: [{ field: "key", eq: key }], limit: 50 },
+    });
+    const last = records.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0] ?? null;
+    const at = now();
+    const assessment = {
+      schema: 1,
+      key,
+      trigger: {
+        kind: `health-${why}`,
+        subject: h.commitment,
+        attribute: "health",
+        previous: last ? { claim: null, value: last.trigger.next.value, established: false } : null,
+        next: {
+          claim: null,
+          value: h.health,
+          lifecycleClaim: h.lifecycleClaim ?? null,
+          established: false,
+          status: h.lifecycle,
+          lifecycle: h.lifecycle,
+          owner: h.owner,
+          due: h.due,
+          at: h.at,
+        },
+        by,
+        effectiveAt: null,
+        observedAt: at,
+      },
+      basis: "deterministic",
+      rules: ["health"],
+      affected: [],
+      findings: h.reasons.slice(0, MAX_FINDINGS).map((r) => ({
+        rule: "health",
+        kind: r.kind,
+        subject: h.commitment,
+        claim: r.claims[0] ?? null,
+        claims: r.claims,
+        message: r.message,
+        ...(r.path ? { dependencyPath: r.path } : {}),
+      })),
+      missing: [],
+      conflicts: [],
+      evidence: [],
+      proposals,
+      truncated: h.reasons.length > MAX_FINDINGS,
+      status: proposals.length ? "open" : "resolved",
+      reviews: [],
+      decision: null,
+      createdAt: at,
+      changedAt: at,
+      supersededBy: null,
+    };
+    const id = await host("db.insert", { collection: ASSESSMENTS, value: assessment });
+    const superseded = await supersedeOpen(key, id);
+    return { id, superseded };
+  }
+
+  return { assess, revalidation, traverse, health };
 }
 
 export function assessmentSummary(a) {

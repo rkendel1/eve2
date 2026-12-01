@@ -46,7 +46,7 @@ export const functionsFor = (durableWork) => [
           items: { type: "string" },
           maxItems: 10,
           description:
-            "Subjects this conversation is about (<type>:<key>); eve is told of their open organizational changes when the person may read knowledge",
+            "Subjects this conversation is about (<type>:<key>); eve is told of their open organizational changes and related commitments when the person may read knowledge",
         },
       },
       ["message"],
@@ -146,6 +146,202 @@ const knowledgeAction = (name, description, args, requires) => ({
   args: object({ ...person, ...args.properties }, args.required),
   connection: { actor: "assertion", requires },
 });
+
+const commitment = {
+  type: "string",
+  description: "commitment:<key>, for example commitment:northstar-delivery",
+};
+const subjectRef = (description) => ({ type: "string", description });
+const date = { type: "string", description: "A date (YYYY-MM-DD) or an ISO time in UTC" };
+const source = claimValue.source;
+const reason = { type: "string" };
+const key = claimValue.key;
+
+const commitmentFunctions = () => [
+  knowledgeAction(
+    "commitment:propose",
+    "Proposes a commitment: what is promised, to whom, by whom and when. A proposal is not a commitment until a person with authority accepts it.",
+    {
+      properties: {
+        commitment,
+        outcome: { type: "string", description: "What is promised" },
+        beneficiary: subjectRef("Whom it is promised to, for example customer:northstar"),
+        project: subjectRef("The project it belongs to, for example project:atlas"),
+        owner: subjectRef("The person proposed to own it, person:<key>"),
+        due: date,
+        target: { ...date, description: "A target date: an aim, not a confirmed due date" },
+        dependsOn: { type: "array", items: { type: "string" }, maxItems: 20 },
+        conditions: { type: "array", items: { type: "string" }, maxItems: 20 },
+        participants: { type: "array", items: { type: "string" }, maxItems: 20 },
+        basis: {
+          type: "string",
+          enum: ["asserted", "inferred"],
+          description: "inferred for a commitment extracted from a conversation or a document",
+        },
+        conversation: { type: "string" },
+        source,
+        reason,
+        key,
+      },
+      required: ["commitment", "outcome", "beneficiary"],
+    },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "commitment:accept",
+    "Accepts a proposed commitment and confirms its terms, as a person with authority to confirm organizational knowledge.",
+    {
+      properties: { commitment, acceptInference: { type: "boolean" }, source, reason, key },
+      required: ["commitment"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "commitment:assign",
+    "Assigns or reassigns a commitment's owner, as a person with authority. The previous owner is kept in its history.",
+    {
+      properties: { commitment, owner: subjectRef("person:<key>"), source, reason, key },
+      required: ["commitment", "owner", "reason"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "commitment:release",
+    "Reports that a commitment's owner is no longer responsible for it. The ownership ends and is kept; the commitment needs a new owner.",
+    {
+      properties: {
+        commitment,
+        owner: subjectRef("The owner being released, person:<key>"),
+        source,
+        reason,
+        key,
+      },
+      required: ["commitment", "reason"],
+    },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "commitment:acknowledge",
+    "Records that the assigned owner, signed in as themselves, acknowledges the commitment.",
+    { properties: { commitment, reason, key }, required: ["commitment"] },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "commitment:amend",
+    "Amends a term of a commitment (outcome, project, customer, beneficiary, due or target), as a person with authority. The previous term is kept.",
+    {
+      properties: {
+        commitment,
+        attribute: {
+          type: "string",
+          enum: ["outcome", "project", "customer", "beneficiary", "due", "target"],
+        },
+        value: { type: "string" },
+        source,
+        reason,
+        key,
+      },
+      required: ["commitment", "attribute", "value", "reason"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "commitment:depend",
+    "Records that a commitment depends on another commitment.",
+    {
+      properties: { commitment, on: commitment, source, reason, key },
+      required: ["commitment", "on"],
+    },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "commitment:block",
+    "Records what blocks a commitment, as observed.",
+    { properties: { commitment, source, reason, key }, required: ["commitment", "reason"] },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "commitment:evidence",
+    "Records observed evidence about a commitment, such as a deployment or a customer's sign-off. Evidence fulfils nothing by itself.",
+    {
+      properties: {
+        commitment,
+        evidence: { type: "object", description: "{ kind?, ref?, note? }" },
+        reason,
+        key,
+      },
+      required: ["commitment", "evidence"],
+    },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "commitment:fulfill",
+    "Records that a commitment is fulfilled, on a named piece of its observed evidence, as a person with authority.",
+    {
+      properties: {
+        commitment,
+        evidence: { type: "string", description: "The evidence claim id" },
+        reason,
+        key,
+      },
+      required: ["commitment", "evidence", "reason"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "commitment:close",
+    "Records that a commitment was breached, cancelled, or superseded by another commitment, as a person with authority.",
+    {
+      properties: {
+        commitment,
+        outcome: { type: "string", enum: ["breached", "cancelled", "superseded"] },
+        by: commitment,
+        source,
+        reason,
+        key,
+      },
+      required: ["commitment", "outcome", "reason"],
+    },
+    [KNOWLEDGE.confirm],
+  ),
+  knowledgeAction(
+    "commitment:review",
+    "Records a commitment's current health, with its reasons and recommended actions, as an assessment.",
+    { properties: { commitment, key }, required: ["commitment"] },
+    [KNOWLEDGE.contribute],
+  ),
+  knowledgeAction(
+    "commitment:list",
+    "Lists commitments with their lifecycle and health, filtered by owner, project, beneficiary, lifecycle, health or what needs attention.",
+    {
+      properties: {
+        owner: { type: "string" },
+        project: { type: "string" },
+        beneficiary: { type: "string" },
+        lifecycle: {
+          type: "string",
+          enum: ["proposed", "accepted", "fulfilled", "breached", "cancelled", "superseded"],
+        },
+        health: {
+          type: "string",
+          enum: ["on-track", "at-risk", "blocked", "overdue", "fulfilled", "unknown"],
+        },
+        unowned: { type: "boolean" },
+        awaitingConfirmation: { type: "boolean" },
+        awaitingReview: { type: "boolean" },
+        recentlyFulfilled: { type: "boolean" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+    },
+    [KNOWLEDGE.read],
+  ),
+  knowledgeAction(
+    "commitment:get",
+    "Returns one commitment: its terms, lifecycle, health and reasons, every claim and event in its history, and its assessments.",
+    { properties: { commitment }, required: ["commitment"] },
+    [KNOWLEDGE.read],
+  ),
+];
 
 export const KNOWLEDGE_FUNCTIONS = [
   knowledgeAction(
@@ -313,6 +509,7 @@ export const KNOWLEDGE_FUNCTIONS = [
     },
     [KNOWLEDGE.read],
   ),
+  ...commitmentFunctions(),
   {
     name: "knowledge:apply",
     kind: "mutation",
