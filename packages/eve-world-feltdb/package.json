@@ -1,6 +1,6 @@
 {
   "name": "@appport/eve-world-feltdb",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "eve's Workflow World on FeltDB: durable runs, events, queue, hooks, streams and payloads with no SQL database",
   "keywords": [
     "eve",
@@ -47,13 +47,13 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@feltdb/core": "0.25.0",
+    "@feltdb/core": "0.26.0",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@feltdb/core": ">=0.25.0 <0.26.0"
+    "@feltdb/core": ">=0.25.0 <0.27.0"
   },
   "engines": {
     "node": ">=26"

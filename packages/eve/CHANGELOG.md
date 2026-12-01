@@ -1,5 +1,55 @@
 # eve
 
+## 2.0.0
+
+### Major Changes
+
+- 10ea33a: The eve channel now gives a session only to the caller that created it: knowing a session ID no longer lets anyone else read, message, answer, or control it.
+  
+  Every session route (`POST /eve/v1/session/:sessionId`, its `cancel`, `compact`, `clear`, `resume`, `end` and `reset` routes, and the `stream`, `descendants/stream`, `subagents/…/stream` and `stubs` routes) checks the caller against the session's owner before it reads or acts, and answers anyone else exactly as for a session that doesn't exist: `409 session_not_active` on message and control routes, `404 session_not_found` on stream routes. The owner is the identity the channel's `auth` returned when the session was created, recorded with the session so the check holds after a restart.
+  
+  To share sessions on purpose, pass `eveChannel({ sessionAccess })`. It decides each request from the caller, the operation (`read`, `message`, `respond`, `control` or `prepare`) and whether the caller is the owner, and runs on every request, so revoking access takes effect at once. Access to a session doesn't make someone an approver; approval response policies still decide that.
+  
+  Migration: sessions started by an earlier eve version, and sessions an anonymous caller started, have no owner and are refused to everyone. Admit them from your own records with `sessionAccess`. A public demo that uses `none()` and lets anyone with a session ID continue it can pass `sessionAccess: () => true`. Clients that read or continued another caller's sessions, for example a service that relays for several users, must create the sessions they use or be admitted by `sessionAccess`.
+
+### Minor Changes
+
+- 56ab8ce: Add `eve/experimental/host`, which runs an agent's complete session runtime on any JavaScript host that supplies model calls, network, timers and async context, such as a Wasm guest.
+  
+  `createEveHost({ agent, models })` takes the compiled agent and an optional model resolver that owns every model choice and provider call; `connect({ application, conversation })` returns the address an application delivers messages and approval answers to. Sessions live in the host's instance: they do not survive it, and there is no resumption yet. eve's modules now load without Node and import hosting code (Workflow, sandbox, model auth, Vercel OIDC) on first use, so behaviour on Node is unchanged.
+- 8a6e1ee: `createEveHost` from `eve/experimental/host` can now restore a conversation with its work cancelled: `restore: { connection, cancel: true }` ends the conversation's open turns as cancelled instead of continuing them.
+  
+  No step runs and no agent task is started again. Open calls settle as interrupted, and the turns of the agents the conversation started end cancelled. A host uses it to cancel a conversation's work after the host that ran it was stopped, for example when an AppBoundry host interrupts a running delivery to cancel it.
+- 2c3e92d: `createEveHost({ restore: { connection } })` restores and serves one application conversation, so a host that runs a separate instance per conversation never resumes another conversation's work.
+  
+  Without `restore`, a host still restores every stored session. With it, only the session of that conversation is restored; every other stored session is left as it was. `connect` refuses any other conversation, so the host never starts a second session for a conversation it did not restore. A refused checkpoint is reported in `EveHost.restoration` and left unchanged.
+- a5851c6: `createEveHost({ store })` keeps an organization's agent's sessions in a store the host supplies, so they survive the host and continue on the same application conversation.
+  
+  The store (`EveHostStore`) keeps each session's event lines and one record per session, with every write durable before it resolves. A host started on the same store restores each session at the turn, step, approval wait or idle wait it was in, and `EveHost.restoration` reports the sessions it restored and those it refused. A call that started without a recorded outcome is reported to the model as one that may or may not have taken effect, and is not run again.
+- 58096f4: Record what each model call was sent with a new `model.composed` session event, and read per-call composition, usage, and cache utilization with `modelCalls(events)` from `eve/events`.
+  
+  `model.composed` is measured on the assembled, provider-neutral request after eve's framing, attachments, and cache markers. Its token counts are labeled estimates, broken down into system instructions, tool definitions, and history, with tool outputs and compaction summaries reported as parts of history. It also carries a prefix hash and a request hash that cover no headers, provider options, or credentials. Usage records now list the counts a provider did not report in `unreported`, so a missing cache count reads as unknown rather than zero. No model request, context policy, or caching behavior changes.
+
+### Patch Changes
+
+- 1a9ccca: A tool call no longer runs again after its host dies while it runs: eve now waits until the record that the call started is durable before running it.
+  
+  Workflow's session stream acknowledged a write before the World committed it, so a host killed in that window lost the record that the call had started, and the retried step ran the call again. eve now waits for the stream's durability barrier after writing a call's start, and a call whose start cannot be made durable does not run. A call whose start was recorded and whose outcome was not is reported to the model as one that may or may not have taken effect, as before.
+- 5ee87d9: On an in-process host with a durable store, an agent tool's child session and its parent's pending call now survive a process restart: the call settles once with the child's actual result, without re-sending the child's input.
+  
+  Child sessions are now saved with their parent as their root, and a scoped restore also restores the sessions rooted in what it restores. When a parent is restored, its open agent tasks re-attach to their existing children from the parent's recorded facts, or from the child's own record. A task whose child can't be found fails explicitly instead of starting a new child. The session program also saves a checkpoint after applying a background run message, so a settlement isn't lost to a later restart. Workflow behavior is unchanged.
+- ed50355: On an in-process host with a durable store, a parent turn interrupted by a restart now continues where it stopped, and its child agents are dispatched at most once.
+  
+  The parent records its continuation before each step and its dispatch intent before any child run starts. A child's record and first checkpoint are written together, and the child acknowledges itself on the parent before it runs. A restore re-attaches to an existing child, relaunches only a child that provably never ran, and otherwise fails the call explicitly. A restored task wait keeps results applied after the last checkpoint. A session with an unreadable continuation is refused together with its children. A task whose authored run died ends with an explicit unknown outcome instead of running again. Workflow behavior is unchanged.
+- f12c6af: Fix tracers obtained before `registerOTel()` staying silent: eve's vendored packages share one copy of the OpenTelemetry API again.
+- 5399bad: `EveHost.idle()` and `dispose()` now wait for the host's store writes, so a store whose writes take time no longer lets `idle()` resolve before a restored session's checkpoint is written.
+- a1406ee: Compaction no longer replaces a session's conversation: the model is sent the summary and recent messages, and the session's checkpoint keeps every original message, tool call, and tool result.
+  
+  The checkpoint now grows with the whole conversation rather than with the compacted context, so a long session's record is larger. A store that refuses a record over its size limit, such as AppBoundry's 16 MiB `sessions@1` record, ends the session with `WORKFLOW_EXECUTION_FAILED` and keeps the last record it accepted. A session compacted by an earlier eve restores and continues; the messages that compaction already replaced cannot be recovered.
+- 5cfccde: Connection and remote-agent callbacks now reach a session through whichever execution host runs it, instead of asking Workflow directly.
+  
+  On Workflow the behavior is unchanged. When no host holds the callback's session, it is answered as not pending without loading Workflow. The in-process host's refusal of cross-session operations now names the missing capability instead of telling you to deploy.
+
 ## 1.1.2
 
 ### Patch Changes

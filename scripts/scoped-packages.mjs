@@ -22,7 +22,7 @@ export const SCOPED_PACKAGES = {
       if (new TextDecoder().decode(await store.read(ref)) !== "clean install") throw new Error("round trip failed");
       console.log(JSON.stringify({ ok: true, ref }));
     `,
-    smokeDependencies: { "@feltdb/core": "0.25.0" },
+    smokeDependencies: { "@feltdb/core": "0.26.0" },
   },
 };
 

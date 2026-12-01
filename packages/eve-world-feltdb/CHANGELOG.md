@@ -1,5 +1,18 @@
 # @appport/eve-world-feltdb
 
+## 0.2.0
+
+### Minor Changes
+
+- cc76645: `createWorld()` now waits for a killed host's lock on its directory to clear, so a restarted host takes its sessions over instead of failing with `STATE_LOCKED`.
+
+  `createWorld()` returns a promise. It retries FeltDB's `STATE_LOCKED` for up to `EVE_FELTDB_OWNER_WAIT_MS` (default 15 seconds), then fails; a directory held by a live or paused process is still refused. eve accepts the promise as it is; a caller that uses the World directly must await it.
+
+### Patch Changes
+
+- Support `@feltdb/core` 0.26: the peer range is now `>=0.25.0 <0.27.0`, and the package is built and tested against 0.26.0.
+- 05363da: Depend on the same Zod version as eve, from the workspace catalog.
+
 ## 0.1.2
 
 ### Patch Changes

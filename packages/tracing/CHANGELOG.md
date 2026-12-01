@@ -1,5 +1,11 @@
 # @vercel/agent-runs
 
+## 1.0.3
+
+### Patch Changes
+
+- 56ab8ce: Hash with Web Crypto so the package loads on hosts without Node's `crypto` module.
+
 ## 1.0.2
 
 ### Patch Changes
