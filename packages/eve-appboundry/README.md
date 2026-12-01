@@ -389,7 +389,8 @@ a verified person:
 application's connection contributes, and AuthBoundry must allow it for that person when the call is made. These are
 the same two checks as a capability call. A connected application therefore gains no authority by being connected.
 
-Each change is one internal mutation (`knowledge:apply`), so it applies atomically. Changes to one claim are
+Each change is one internal mutation (`knowledge:apply`), so it applies atomically. A change refused because a
+concurrent change altered what it read (`CONFLICT`, nothing written) is run again on the new state, up to four times. Changes to one claim are
 version-checked: of two concurrent changes, one applies and the other is refused or applied after it, never lost. A
 `key` makes a call idempotent. Reads are bounded: at most 100 results from 500 scanned records.
 
