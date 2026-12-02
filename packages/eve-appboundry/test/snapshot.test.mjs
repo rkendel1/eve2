@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { customSections, PROGRAM_SECTION } from "../src/wasm.mjs";
-import { artifactOf, cleanup, needsEngine } from "./support.mjs";
+import { artifactOf, cleanup, hostModule, needsAppBoundry, needsEngine } from "./support.mjs";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -78,9 +78,9 @@ function answers(x, clock) {
 
 const seconds = (ms) => Math.floor(ms / 1000);
 
-describe("the initialized guest, copied", { skip: needsEngine, timeout: 600_000 }, () => {
-  after(cleanup);
+after(cleanup);
 
+describe("the initialized guest, copied", { skip: needsEngine, timeout: 600_000 }, () => {
   it("depends on the time of initialization only through the clock the host sets and Boa's unread job-queue instant", async () => {
     const guest = await loaded();
     const early = new Uint8Array(initialized(guest, CLOCK).memory.buffer).slice();
@@ -117,3 +117,44 @@ describe("the initialized guest, copied", { skip: needsEngine, timeout: 600_000 
     assert.deepEqual(answers(copied(guest.module, early), at), answers(initialized(guest, at), at));
   });
 });
+
+describe(
+  "the declared artifact on an AppBoundry host that reads the declaration",
+  { skip: needsAppBoundry, timeout: 600_000 },
+  () => {
+    it("is eligible for snapshot starts only when the host is asked, and starts its instances from a copy", async (t) => {
+      const host = await hostModule();
+      if (!host.guestSnapshotDeclaration)
+        return t.skip("this AppBoundry host does not read producer declarations");
+      const artifact = await host.loadArtifact((await artifactOf("minimal-agent")).path);
+      assert.deepEqual(host.guestSnapshotDeclaration(artifact.manifest), { declared: true });
+      for (const snapshot of [true, false]) {
+        const pool = new host.GuestPool(artifact, { snapshot, maxIdle: 0 });
+        try {
+          await pool.warm();
+          assert.partialDeepStrictEqual(
+            pool.statistics().snapshot,
+            snapshot
+              ? {
+                  requested: true,
+                  eligibility: "eligible",
+                  enabled: true,
+                  made: 1,
+                  started: 1,
+                  refused: null,
+                }
+              : {
+                  requested: false,
+                  eligibility: "not-requested",
+                  enabled: false,
+                  made: 0,
+                  started: 0,
+                },
+          );
+        } finally {
+          pool.close();
+        }
+      }
+    });
+  },
+);

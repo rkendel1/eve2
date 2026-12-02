@@ -3,6 +3,7 @@ import { PROGRAM_SECTION } from "./wasm.mjs";
 
 export const ARTIFACT_FORMAT = "appboundry.app/1";
 export const GUEST_ABI = "appboundry-guest/1";
+export const GUEST_SNAPSHOT_CONTRACT = "appboundry.guest-snapshot/v1";
 export const DELIVER_PERMISSION = "eve.deliver";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -659,5 +660,6 @@ export function artifactManifest({
     },
     frontend: null,
     omitted,
+    execution: { snapshotCompatibility: { contract: GUEST_SNAPSHOT_CONTRACT, declared: true } },
   };
 }

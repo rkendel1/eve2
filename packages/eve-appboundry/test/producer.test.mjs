@@ -109,6 +109,13 @@ describe("producing the organization's agent", { skip: needsEngine, timeout: 600
     );
   });
 
+  it("declares appboundry.guest-snapshot/v1: the program reads no clock and keeps nothing per instance while loading", async () => {
+    const { manifest } = await artifactOf("minimal-agent");
+    assert.deepEqual(manifest.execution, {
+      snapshotCompatibility: { contract: "appboundry.guest-snapshot/v1", declared: true },
+    });
+  });
+
   it("derives the manifest from the compiled agent and its declaration", async () => {
     const { manifest, report } = await artifactOf("minimal-agent");
     assert.deepEqual(manifest.application, readDeclaration(fixture("minimal-agent")).application);
