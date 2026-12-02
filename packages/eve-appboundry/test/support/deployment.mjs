@@ -198,6 +198,7 @@ export function deployment({
         join(files, "authority.json"),
         "--agent-idle-ms",
         String(agentIdleMs),
+        ...(process.env.EVE_GUEST_SNAPSHOT === "1" ? ["--guest-snapshot"] : []),
       ],
       {
         cwd: work,
