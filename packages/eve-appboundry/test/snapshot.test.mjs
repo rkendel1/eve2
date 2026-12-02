@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { customSections, PROGRAM_SECTION } from "../src/wasm.mjs";
-import { artifactOf, cleanup, needsEngine } from "./support.mjs";
+import { GUEST_SNAPSHOT_CONTRACT } from "../src/manifest.mjs";
+import { artifactOf, cleanup, hostModule, needsAppBoundry, needsEngine } from "./support.mjs";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -78,9 +79,9 @@ function answers(x, clock) {
 
 const seconds = (ms) => Math.floor(ms / 1000);
 
-describe("the initialized guest, copied", { skip: needsEngine, timeout: 600_000 }, () => {
-  after(cleanup);
+after(cleanup);
 
+describe("the initialized guest, copied", { skip: needsEngine, timeout: 600_000 }, () => {
   it("depends on the time of initialization only through the clock the host sets and Boa's unread job-queue instant", async () => {
     const guest = await loaded();
     const early = new Uint8Array(initialized(guest, CLOCK).memory.buffer).slice();
@@ -117,3 +118,58 @@ describe("the initialized guest, copied", { skip: needsEngine, timeout: 600_000 
     assert.deepEqual(answers(copied(guest.module, early), at), answers(initialized(guest, at), at));
   });
 });
+
+describe(
+  "the declared artifact on an AppBoundry host",
+  { skip: needsAppBoundry, timeout: 600_000 },
+  () => {
+    const statsAfterWarm = async (host, artifact, snapshot) => {
+      const pool = new host.GuestPool(artifact, { snapshot, maxIdle: 0 });
+      try {
+        await pool.warm();
+        return pool.statistics().snapshot;
+      } finally {
+        pool.close();
+      }
+    };
+
+    it("declares exactly the contract the host supports, and is copied only when the host is asked", async (t) => {
+      const host = await hostModule();
+      if (!host.GUEST_SNAPSHOT_CONTRACT)
+        return t.skip(
+          "this AppBoundry host does not read producer declarations (see the next test)",
+        );
+      assert.equal(GUEST_SNAPSHOT_CONTRACT, host.GUEST_SNAPSHOT_CONTRACT);
+      const artifact = await host.loadArtifact((await artifactOf("minimal-agent")).path);
+      assert.deepEqual(host.guestSnapshotDeclaration(artifact.manifest), { declared: true });
+      assert.partialDeepStrictEqual(await statsAfterWarm(host, artifact, true), {
+        requested: true,
+        eligibility: "eligible",
+        enabled: true,
+        made: 1,
+        started: 1,
+        refused: null,
+      });
+      assert.partialDeepStrictEqual(await statsAfterWarm(host, artifact, false), {
+        requested: false,
+        eligibility: "not-requested",
+        enabled: false,
+        made: 0,
+        started: 0,
+      });
+    });
+
+    it("is never copied by a host that does not read producer declarations, even when asked", async (t) => {
+      const host = await hostModule();
+      if (host.GUEST_SNAPSHOT_CONTRACT)
+        return t.skip("this AppBoundry host reads producer declarations (see the previous test)");
+      const artifact = await host.loadArtifact((await artifactOf("minimal-agent")).path);
+      assert.partialDeepStrictEqual(await statsAfterWarm(host, artifact, true), {
+        requested: true,
+        enabled: false,
+        made: 0,
+        started: 0,
+      });
+    });
+  },
+);
