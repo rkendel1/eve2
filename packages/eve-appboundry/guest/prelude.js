@@ -474,8 +474,16 @@ g.atob ??= (input) => {
   }
   return out;
 };
-const origin = Date.now();
-g.performance ??= { timeOrigin: origin, now: () => Date.now() - origin, mark() {}, measure() {} };
+let origin;
+const originOf = () => (origin ??= Date.now());
+g.performance ??= {
+  get timeOrigin() {
+    return originOf();
+  },
+  now: () => Date.now() - originOf(),
+  mark() {},
+  measure() {},
+};
 g.TextEncoderStream ??= class extends TransformStream {
   constructor() {
     const e = new g.TextEncoder();
