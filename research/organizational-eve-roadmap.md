@@ -154,6 +154,7 @@ These need an owner's decision; each blocks the slice named.
 - **D6 (blocks S5): cold-start strategy.** Decided in S5.
   - Taken: bundle reduction in the guest build. Code eve loads only on demand (`import()`) was 65% of the bundle and parsed at every cold start; it is now a stub that throws, naming the module, unless the guest uses it (a measured keep list).
   - Not taken: a post-load engine snapshot (load is within budget after the reduction; a snapshot does not reduce memory and needs invalidation and per-instance reseeding) and a raised memory limit (not needed).
+  - Revisited 2026-12-02, experiment only: snapshot starts in AppBoundry's guest pool (appboundry `docs/experiments/guest-snapshot.md`, branch `claude/guest-snapshot`, not merged). A start falls from about 9 s to about 0.15 s, and bursts of 25 and 40 conversations that fail cold succeed. Memory is still not reduced (about 220 MiB per instance, plus a 215 MiB baseline per artifact). Invalidation is by artifact identity; the host already reseeds on every call. The guest prelude now takes its `performance` origin on first use.
 
 ## 4. Ordered implementation slices
 
