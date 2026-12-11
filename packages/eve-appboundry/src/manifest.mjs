@@ -5,6 +5,8 @@ export const ARTIFACT_FORMAT = "appboundry.app/1";
 export const GUEST_ABI = "appboundry-guest/1";
 export const GUEST_SNAPSHOT_CONTRACT = "appboundry.guest-snapshot/v1";
 export const DELIVER_PERMISSION = "eve.deliver";
+export const INSPECT_PERMISSION = "eve.inspect";
+export const DEFINITIONS = "eve_definitions";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 const delivery = (extra, required) => ({
@@ -98,6 +100,48 @@ export const functionsFor = (durableWork) => [
       ]
     : []),
 ];
+
+export const DEFINITION_FUNCTIONS = [
+  {
+    name: "eve:definition",
+    kind: "query",
+    access: INSPECT_PERMISSION,
+    description:
+      "Returns the agent definition this installation serves, or one it served before, with the history of definitions it has served.",
+    args: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        revision: { type: "string", description: "A definition revision (sha256:<hex>)" },
+      },
+    },
+  },
+  {
+    name: "eve:record_definition",
+    kind: "mutation",
+    access: "internal",
+    description:
+      "Records the definition this installation serves when it differs from the last one recorded; eve calls it before it acts.",
+    args: { type: "object" },
+  },
+];
+
+const DEFINITION_COLLECTION = {
+  name: DEFINITIONS,
+  schema: {
+    type: "object",
+    required: ["schema", "seq", "revision", "servedFrom", "definition", "implementation"],
+    properties: {
+      schema: { type: "integer" },
+      seq: { type: "integer" },
+      revision: { type: "string" },
+      previous: { type: ["string", "null"] },
+      servedFrom: { type: "string" },
+      definition: { type: "object" },
+      implementation: { type: "object" },
+    },
+  },
+};
 
 export const KNOWLEDGE = {
   claims: "knowledge_claims",
@@ -639,15 +683,19 @@ export function artifactManifest({
       imports: [],
       program: { section: PROGRAM_SECTION, sha256: sha256(program), size: program.byteLength },
     },
-    functions: [...functionsFor(durableWork), ...KNOWLEDGE_FUNCTIONS],
-    collections: KNOWLEDGE_COLLECTIONS,
+    functions: [...functionsFor(durableWork), ...DEFINITION_FUNCTIONS, ...KNOWLEDGE_FUNCTIONS],
+    collections: [DEFINITION_COLLECTION, ...KNOWLEDGE_COLLECTIONS],
     ...(requires.length ? { requires } : {}),
-    identity: { roles: { member: [DELIVER_PERMISSION] }, devUsers: [], sessionTtlMs: 3_600_000 },
+    identity: {
+      roles: { member: [DELIVER_PERMISSION], auditor: [INSPECT_PERMISSION] },
+      devUsers: [],
+      sessionTtlMs: 3_600_000,
+    },
     services: {},
     permissions: {
       collections: {
-        read: [KNOWLEDGE.claims, KNOWLEDGE.events, KNOWLEDGE.assessments],
-        write: [KNOWLEDGE.claims, KNOWLEDGE.events, KNOWLEDGE.assessments],
+        read: [DEFINITIONS, KNOWLEDGE.claims, KNOWLEDGE.events, KNOWLEDGE.assessments],
+        write: [DEFINITIONS, KNOWLEDGE.claims, KNOWLEDGE.events, KNOWLEDGE.assessments],
       },
       services: [],
       network: "none",

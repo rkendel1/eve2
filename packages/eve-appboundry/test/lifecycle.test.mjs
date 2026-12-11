@@ -90,7 +90,7 @@ describe(
         [APPBOUNDRY_CLI, "artifact", "verify", artifact],
         { cwd: artifact },
       );
-      assert.match(stdout, /program loaded in the guest: 33 functions match the manifest/);
+      assert.match(stdout, /program loaded in the guest: 35 functions match the manifest/);
     });
 
     it("opens the host with its interfaces, delivers to a new session and continues it", async () => {

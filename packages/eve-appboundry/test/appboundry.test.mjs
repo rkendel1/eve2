@@ -61,7 +61,7 @@ describe(
         );
         assert.match(
           result.stdout,
-          /program loaded in the guest: 33 functions match the manifest \(eve-appboundry\/[\d.]+\)/,
+          /program loaded in the guest: 35 functions match the manifest \(eve-appboundry\/[\d.]+\)/,
         );
       });
     }
@@ -81,7 +81,7 @@ describe(
       );
       assert.match(
         result.stdout,
-        /Host access\s+read knowledge_claims, knowledge_events, knowledge_assessments; write knowledge_claims, knowledge_events, knowledge_assessments; services none; network none; filesystem none/,
+        /Host access\s+read eve_definitions, knowledge_claims, knowledge_events, knowledge_assessments; write eve_definitions, knowledge_claims, knowledge_events, knowledge_assessments; services none; network none; filesystem none/,
       );
     });
 

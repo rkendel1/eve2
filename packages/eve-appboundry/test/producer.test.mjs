@@ -146,6 +146,8 @@ describe("producing the organization's agent", { skip: needsEngine, timeout: 600
       [
         ["eve:deliver", "action", "session", null],
         ["eve:answer", "action", "session", null],
+        ["eve:definition", "query", "eve.inspect", null],
+        ["eve:record_definition", "mutation", "internal", null],
         ["knowledge:record", "action", "eve.deliver", ["knowledge.contribute"]],
         ["knowledge:confirm", "action", "eve.deliver", ["knowledge.confirm"]],
         ["knowledge:dispute", "action", "eve.deliver", ["knowledge.contribute"]],
@@ -181,7 +183,7 @@ describe("producing the organization's agent", { skip: needsEngine, timeout: 600
     );
     assert.deepEqual(
       manifest.collections.map((c) => c.name),
-      ["knowledge_claims", "knowledge_events", "knowledge_assessments"],
+      ["eve_definitions", "knowledge_claims", "knowledge_events", "knowledge_assessments"],
     );
     assert.ok(
       manifest.omitted.some((line) =>
