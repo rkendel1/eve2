@@ -1,5 +1,11 @@
 # eve
 
+## 2.0.1
+
+### Patch Changes
+
+- 3425a98: A subagent task re-attached after a restart now fails explicitly when its agent's session can no longer be read, instead of leaving the parent waiting forever.
+
 ## 2.0.0
 
 ### Major Changes
