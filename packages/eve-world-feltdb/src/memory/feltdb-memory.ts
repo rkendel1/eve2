@@ -136,7 +136,7 @@ export function feltdbWorldMemory(
         });
         if (created.capabilities().transactionIdRetention !== true) {
           throw new Error(
-            "feltdbWorldMemory() needs a FeltDB runtime with transaction-id retention (@feltdb/core 0.25.0 or later).",
+            "feltdbWorldMemory() needs a FeltDB runtime with transaction-id retention (@feltdb/core 0.27.0 or later).",
           );
         }
         db = created;

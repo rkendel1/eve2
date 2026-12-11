@@ -47,13 +47,13 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@feltdb/core": "0.26.0",
+    "@feltdb/core": "0.27.0",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@feltdb/core": ">=0.25.0 <0.27.0"
+    "@feltdb/core": ">=0.27.0 <0.28.0"
   },
   "engines": {
     "node": ">=26"

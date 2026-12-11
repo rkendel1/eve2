@@ -50,6 +50,12 @@ export type FeltDBWorld = World & {
     readonly transactionIdRetentionMs: number;
     readonly payloadBackend: string;
     readonly dataDir: string;
+    /**
+     * FeltDB's journal report for the World's state: history, transaction ids and, on the Node
+     * file runtime, `persistence` with the snapshot and journal sizes and this process's
+     * compaction health.
+     */
+    journalStatus(): ReturnType<StateFirstDB["journalStatus"]>;
   };
 };
 
@@ -69,7 +75,7 @@ export async function requireTransactionIdRetention(
 ): Promise<void> {
   if (db.capabilities().transactionIdRetention !== true) {
     throw new FeltDBWorldConfigurationError(
-      "eve's FeltDB World needs a FeltDB runtime that bounds transaction ids (db.capabilities().transactionIdRetention): the Node file or memory runtime of @feltdb/core 0.25.0 or later. A FeltDB server or the browser runtime keeps every id and is refused.",
+      "eve's FeltDB World needs a FeltDB runtime that bounds transaction ids (db.capabilities().transactionIdRetention): the Node file or memory runtime of @feltdb/core 0.27.0 or later. A FeltDB server or the browser runtime keeps every id and is refused.",
     );
   }
   const status = await db.journalStatus();
@@ -135,6 +141,7 @@ export function createFeltDBWorld(options: FeltDBWorldOptions): FeltDBWorld {
       transactionIdRetentionMs: retainMs,
       payloadBackend: payloads.kind,
       dataDir: mergedConfig.dataDir,
+      journalStatus: () => options.db.journalStatus(),
     },
     async start() {
       if (started) return;

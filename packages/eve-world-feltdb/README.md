@@ -14,10 +14,26 @@ Published as `@appport/eve-world-feltdb`, the same name it has in this workspace
 | Requires       | Range              |
 | -------------- | ------------------ |
 | Node.js        | 26 or later        |
-| `@feltdb/core` | `>=0.25.0 <0.27.0` |
+| `@feltdb/core` | `>=0.27.0 <0.28.0` |
 | `eve`          | not a dependency   |
 
 It does not depend on `eve` or FeltKit, and FeltDB does not depend on it.
+
+FeltDB 0.27 writes a journal format that older releases refuse to open, so a directory this package has written cannot
+go back to an earlier `@feltdb/core`. It also refuses to open a directory whose journal lost acknowledged commits
+(`JournalCorruptionError`) or that holds data without a readable snapshot (`DurableSnapshotError`) instead of starting
+empty; both errors come from `@feltdb/core`, and nothing on disk is modified.
+
+## Journal and compaction health
+
+A host that builds the World with `createFeltDBWorld` or `createWorld` can read what FeltDB reports about its state:
+
+```ts
+const { persistence } = await world.feltdb.journalStatus();
+if (persistence?.compaction?.lastFailure) console.warn(persistence.compaction.lastFailure.message);
+```
+
+A growing journal with compaction failures loses no commits, but reopening and backups get slower.
 
 ## Memory
 

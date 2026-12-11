@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createFeltDB } from "@feltdb/core";
@@ -89,6 +89,28 @@ describe("FeltDB World", () => {
     const world = createFeltDBWorld({ db, dataDir: dir });
     cleanups.push(() => world.close?.());
     await expect(world.start!()).rejects.toBeInstanceOf(FeltDBWorldConfigurationError);
+  });
+
+  it("reports its journal size and compaction health", async () => {
+    const world = openWorld(scratch());
+    await world.start!();
+    const { persistence } = await world.feltdb.journalStatus();
+    expect(persistence).toMatchObject({ compaction: { failures: 0, lastFailure: null } });
+    expect(persistence?.journalBytes).toBeGreaterThanOrEqual(0);
+  });
+
+  it("refuses a state directory whose snapshot is gone instead of opening it empty", async () => {
+    const dir = scratch();
+    const world = openWorld(dir);
+    await world.start!();
+    await world.queue(QUEUE, { runId: "kept" }, { delaySeconds: 60 });
+    await world.close!();
+    for (const file of readdirSync(join(dir, "state"))) {
+      if (file.startsWith("state.json")) rmSync(join(dir, "state", file));
+    }
+    await expect((async () => await openWorld(dir).feltdb.journalStatus())()).rejects.toMatchObject(
+      { name: "DurableSnapshotError", code: "MISSING_SNAPSHOT" },
+    );
   });
 
   it("delivers a message once it is acknowledged, then forgets it", async () => {

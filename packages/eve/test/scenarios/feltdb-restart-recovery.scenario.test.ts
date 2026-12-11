@@ -41,7 +41,7 @@ beforeAll(async () => {
       installDependencies: true,
       dependencies: {
         "@appport/eve-world-feltdb": `file:${worldTarball}`,
-        "@feltdb/core": "0.25.0",
+        "@feltdb/core": "0.27.0",
       },
       files: {
         "agent/agent.ts": `import { existsSync, writeFileSync } from "node:fs";
