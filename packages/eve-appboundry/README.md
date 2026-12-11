@@ -60,7 +60,7 @@ names no build-machine path: the app root becomes `/appboundry/agent`.
 | `functions`          | `eve:deliver { session, conversation, message, assertion? }` and `eve:answer { …, answers }`: actions with `agent: { session: "session", actor: "assertion" }` |
 | `runtime.interfaces` | `actions@1`, `agents@1`, `connections@1`, `identity@1`, `model@1`, `sessions@1`; `capabilities@1` when `requires` is not empty                                 |
 | `requires`           | from `appboundry.json`                                                                                                                                         |
-| `identity.roles`     | `member: ["eve.deliver"]`; both functions need `eve.deliver`                                                                                                   |
+| `identity.roles`     | `member: ["eve.deliver"]`, which the delivery functions need; `auditor: ["eve.inspect"]`, which `eve:definition` needs                                         |
 | `permissions`        | no collections, services, network or filesystem                                                                                                                |
 | `omitted`            | what the agent configures that the artifact does not carry: the model (a reference; the deployment binds it), the sandbox, eve's channels                      |
 
@@ -160,6 +160,8 @@ EVE_APPBOUNDRY_ENGINE=<engine.wasm> APPBOUNDRY_CHECKOUT=<appboundry> pnpm --filt
 - `test/host.test.mjs` (the engine and the checkout): deliveries, a capability call, an approval, an uncertain outcome,
   restore by a new host, refusal of a mismatched session and of an unpermitted caller.
 - `test/lifecycle.test.mjs` (the engine and the checkout): the production lifecycle below, in real host processes.
+- `test/definition.test.mjs` (the engine and the checkout): the agent's definition across changes, in real host
+  processes; see [The agent's definition](#the-agents-definition).
 - `test/connections.test.mjs` (the engine and the checkout): two applications connected to one eve, in a real host
   process with the real AuthBoundry (`@authboundry/local`); see [Applications and acting identity](#applications-and-acting-identity).
 
@@ -324,6 +326,73 @@ These are the steps the production acceptance below runs.
 
 `appboundry admin connections disconnect | reconnect | revoke <application>` changes a connection at once.
 `appboundry admin status` shows the lanes that owe work and the capability calls with an unknown outcome.
+
+## The agent's definition
+
+Three things that change independently are kept apart:
+
+| What                     | Identified by                                       | Owned by                                 | Changes when                                                   |
+| ------------------------ | --------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------- |
+| The agent (its identity) | `application.id` and the installation's incarnation | AppBoundry's state                       | never; a new incarnation is a new agent                        |
+| Its definition           | `sha256:<hex>`, over the definition document        | the author; recorded by the installation | its instructions, tools, subagents, model or `requires` change |
+| Its implementation       | the module's `sha256`                               | the producer                             | anything in the program changes: tool code, eve, the engine    |
+
+The producer derives the definition from eve's compiled agent and `appboundry.json`:
+
+- the application;
+- the root agent's and each subagent's instructions, model reference, and skills (name and description);
+- each tool's name, description, schemas and approval;
+- the required capabilities.
+
+It names no eve version and no build path, and leaves out tool code. A change to a tool's code makes a new
+implementation of the same definition; a change to an instruction makes a new definition. The build report carries
+both the document and its revision (`definition`).
+
+The definition still ships inside the artifact. Changing it means building and deploying an artifact, which takes the
+operator's deployment authority and AppBoundry's verification of the module.
+
+**What the installation records.** The first delivery that an instance serves records the definition in
+`eve_definitions` if it differs from the last one recorded. The record holds:
+
+- `seq` and `revision`;
+- `previous`, the revision before it;
+- `servedFrom`, the time of that first delivery;
+- the whole document;
+- `implementation` (the producer and the engine's sha256).
+
+A rollback is a record of its own. A delivery the installation cannot record a definition for is refused
+(`DEFINITION_UNRECORDED`), so no work runs under an unrecorded definition.
+
+The agent's evidence cites the definition:
+
+- every `eve:deliver` and `eve:answer` result carries `definition`;
+- a claim the agent infers records it in `provenance.definition`.
+
+The ledgers AppBoundry keeps (`_appboundry_outbound`, `_appboundry_model_calls`) carry no revision, but each record's
+time falls in exactly one definition's interval: from its `servedFrom` to the next record's.
+
+**`eve:definition`** (a query that needs `eve.inspect`, which the `auditor` role holds; connected applications do not
+hold it) answers what the agent is told to do:
+
+- the revision it serves now;
+- the document of any revision this installation served (`{ revision }`);
+- the last 100 changes.
+
+The definition grants nothing. A capability that a new definition requires still needs:
+
+- a deployment binding;
+- the operator's grant;
+- a connection that contributes it;
+- the person's delegation in AuthBoundry.
+
+A new definition also keeps every revocation. The model reference is a preference; the deployment's `model@1` binding
+chooses the model, so swapping the binding changes neither the definition nor the identity.
+
+`test/definition.test.mjs` exercises all of this in real host processes:
+
+- one installation serves a definition, a new definition, a new implementation of it, a rollback, a swapped model and
+  provider, and a definition that requires a new capability;
+- across all of it, the conversation, identity, authority and knowledge continue.
 
 ## Organizational knowledge
 

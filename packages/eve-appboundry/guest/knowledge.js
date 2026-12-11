@@ -1,4 +1,5 @@
 import { host } from "./abg.js";
+import { definitionRevision } from "./definition.js";
 import { ASSESSMENTS, OPEN_STATUSES, assessmentSummary, changeText, makeImpact } from "./impact.js";
 import { RESERVED, makeCommitments } from "./commitments.js";
 
@@ -238,6 +239,7 @@ async function insertClaim(input, basis, by, extra = {}) {
       actor: by.actor,
       conversation: extra.conversation ?? null,
       source: extra.source ?? null,
+      ...(by.definition && { definition: by.definition }),
     },
     confidence: extra.confidence ?? null,
     scope: "organization",
@@ -301,7 +303,12 @@ const apply = {
     const claim = await insertClaim(
       input,
       basis,
-      { application: by.application, actor: by.actor, agent: by.agent === true },
+      {
+        application: by.application,
+        actor: by.actor,
+        agent: by.agent === true,
+        definition: by.definition,
+      },
       {
         source: sourceOf(args.source),
         confidence,
@@ -1007,7 +1014,7 @@ export const knowledgeFunctions = {
 };
 
 export const proposeAsAgent = ({ key, ...args }, invocation) => {
-  const by = { ...byOf(invocation), agent: true };
+  const by = { ...byOf(invocation), agent: true, definition: definitionRevision() };
   return host("call", {
     function: "knowledge:apply",
     args: {

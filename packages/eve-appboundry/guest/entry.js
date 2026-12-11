@@ -6,6 +6,7 @@ import { createEveHost } from "eve/experimental/host";
 import { ContextContainer, contextStorage } from "#context/container.js";
 import { loadAgent } from "./agent.js";
 import { knowledgeFunctions, withChanges } from "./knowledge.js";
+import { definitionFunctions, definitionRevision, recordDefinition } from "./definition.js";
 
 const references = [];
 const storeOn = (prefix) => ({
@@ -42,7 +43,10 @@ const summary = (result) => ({
   reply: result.reply ?? null,
   interactions: JSON.parse(JSON.stringify(result.interactions ?? [])),
   error: result.error ? String(result.error.message ?? result.error) : null,
+  definition: definitionRevision(),
 });
+
+const recordServed = () => (protocol() === "appboundry" ? recordDefinition() : undefined);
 
 const within = (promise, ms, what) =>
   Promise.race([
@@ -90,6 +94,7 @@ async function deliver(request, act) {
       );
     }
   }
+  await recordServed();
   const conversation = eve.connect(connection);
   const accepted = await act(conversation);
   try {
@@ -159,9 +164,15 @@ async function resume(request) {
       { code: "SESSION_UNRESTORABLE" },
     );
   }
+  await recordServed();
   await within(eve.idle(), request.idleMs ?? 540_000, "eve's idle");
   await settle();
-  return { resumed: true, restored: restored.length, modelReferences: references.splice(0) };
+  return {
+    resumed: true,
+    restored: restored.length,
+    definition: definitionRevision(),
+    modelReferences: references.splice(0),
+  };
 }
 
 const send = (request) =>
@@ -377,6 +388,7 @@ serve({
       },
     }),
     ...knowledgeFunctions,
+    ...definitionFunctions,
   },
   kinds: { send, answer, restore, context: contextTests, probe, fetch: fetchElsewhere },
 });

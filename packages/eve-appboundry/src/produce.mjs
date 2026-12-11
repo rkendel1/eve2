@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { bundleGuest } from "./bundle.mjs";
+import { agentDefinition, definitionRevision } from "./definition.mjs";
 import { deriveKeep } from "./keep.mjs";
 import { artifactManifest } from "./manifest.mjs";
 import { frameworkModules, moduleMapEntries } from "./module-map.mjs";
@@ -224,6 +226,8 @@ export async function produce({ appRoot: appRootInput, engine: enginePath, out: 
     );
   const toolModules = Object.fromEntries(tools.filter((t) => t.path).map((t) => [t.tool, t.path]));
   const durableWork = tools.some((t) => t.tool === "agent");
+  const definition = agentDefinition(compiled.manifest, declaration);
+  const revision = definitionRevision(definition);
   const bundled = await bundleGuest({
     compiled,
     keep,
@@ -233,6 +237,14 @@ export async function produce({ appRoot: appRootInput, engine: enginePath, out: 
       id: declaration.application.id,
       producer: `${producer.name}/${producer.version}`,
       durableWork,
+      definition: {
+        revision,
+        document: definition,
+        implementation: {
+          producer: `${producer.name}/${producer.version}`,
+          engine: `sha256:${createHash("sha256").update(engine).digest("hex")}`,
+        },
+      },
     },
   });
   const { report } = bundled;
@@ -331,6 +343,7 @@ export async function produce({ appRoot: appRootInput, engine: enginePath, out: 
     report: {
       application: declaration.application,
       producer,
+      definition: { revision, document: definition },
       agent: {
         name: compiled.manifest.config.name,
         model: compiled.manifest.config.model?.id ?? null,
