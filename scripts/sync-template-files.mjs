@@ -43,7 +43,6 @@ const copies = [
       ".vercelignore",
       "AGENTS.md",
       "CLAUDE.md",
-      "agent/channels/eve.ts",
       "agent/tools/get_weather.ts",
       "apps/web/app/icon.svg",
       "apps/web/drizzle.config.ts",

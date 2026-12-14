@@ -72,6 +72,7 @@ Open http://localhost:3000 and allow microphone access. `pnpm dev` starts only t
 - **Agent:** `agent/agent.ts` (model), `agent/instructions.md`, and `agent/tools/`.
 - **Voice behavior:** `apps/web/lib/voice-config.ts` holds GPT-Live-1's instructions, the per-turn voice context sent to eve, and the call length cap.
 - **Delegation and approvals:** `LiveDelegate` from `eve/experimental/live` decides what reaches eve and GPT-Live-1, and how spoken replies answer prompts. `apps/web/components/voice-call.tsx` maps its relays onto GPT-Live-1's context channels.
+- **Pictures:** the camera and picture buttons capture one image on request (the camera turns off right after) and send it with the person's next question as a `LiveObservation`. eve labels it as something the person showed, never as their words, so text in a picture can't answer a prompt. `agent/channels/eve.ts` accepts JPEG images under 4 MB; `apps/web/lib/observations.ts` sizes and encodes them.
 - **Chat UI:** `apps/web/app/_components/agent-message.tsx`, `apps/web/components/`, and `apps/web/app/globals.css` come from the [eve Web Chat registry](https://eve.dev/docs/channels/eve).
 
 ## Limitations

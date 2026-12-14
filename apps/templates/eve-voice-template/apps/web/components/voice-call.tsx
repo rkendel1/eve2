@@ -8,9 +8,17 @@ import {
 } from "@ai-sdk/openai";
 import { experimental_useRealtime as useRealtime } from "@ai-sdk/react";
 import type { Experimental_RealtimeServerEvent as RealtimeServerEvent } from "ai";
-import { LiveDelegate } from "eve/experimental/live";
+import { LiveDelegate, type LiveObservation } from "eve/experimental/live";
 import { type EveMessage, useEveAgent } from "eve/react";
-import { LoaderCircleIcon, MicIcon, MicOffIcon, PhoneIcon, PhoneOffIcon } from "lucide-react";
+import {
+  CameraIcon,
+  ImageIcon,
+  LoaderCircleIcon,
+  MicIcon,
+  MicOffIcon,
+  PhoneIcon,
+  PhoneOffIcon,
+} from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { AgentMessage } from "@/app/_components/agent-message";
 import {
@@ -20,6 +28,7 @@ import {
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
+import { captureCameraFrame, imageObservation, OBSERVATION_TTL_MS } from "@/lib/observations";
 import {
   LIVE_INSTRUCTIONS,
   LIVE_MODEL,
@@ -64,6 +73,10 @@ export function VoiceCall() {
   const turnsRef = useRef<Turn[]>([]);
   const delegatedTurnsRef = useRef(0);
   const delegateRef = useRef<LiveDelegate | null>(null);
+  // What the person showed since their last request; it goes with the next one only.
+  const observationsRef = useRef<LiveObservation[]>([]);
+  const [shown, setShown] = useState(0);
+  const pictureInputRef = useRef<HTMLInputElement>(null);
 
   const agent = useEveAgent({
     onError: (cause) => {
@@ -88,6 +101,8 @@ export function VoiceCall() {
   const endCall = useCallback(async () => {
     const delegate = delegateRef.current;
     delegateRef.current = null;
+    observationsRef.current = [];
+    setShown(0);
     await Promise.allSettled([delegate?.dispose(), close()]);
     setProtocols(null);
   }, [close]);
@@ -155,7 +170,7 @@ export function VoiceCall() {
         setTimeout(() => {
           const request = takeUserRequest();
           const at = turnsRef.current.length;
-          if (delegateRef.current?.delegate(event.delegationId, request)) {
+          if (delegateRef.current?.delegate(event.delegationId, request, takeObservations())) {
             setAnchors((current) => [...current, at]);
           }
         }, TRANSCRIPT_SETTLE_MS);
@@ -183,6 +198,24 @@ export function VoiceCall() {
     delegatedTurnsRef.current = current.length;
     const request = pending.map((turn) => turn.text.trim()).join(" ");
     return request || (current.findLast((turn) => turn.speaker === "user")?.text.trim() ?? "");
+  }
+
+  function takeObservations(): LiveObservation[] {
+    const fresh = observationsRef.current.filter(
+      (observation) => Date.now() - observation.capturedAt <= OBSERVATION_TTL_MS,
+    );
+    observationsRef.current = [];
+    setShown(0);
+    return fresh;
+  }
+
+  async function show(capture: () => Promise<LiveObservation>) {
+    try {
+      observationsRef.current = [...observationsRef.current, await capture()];
+      setShown(observationsRef.current.length);
+    } catch {
+      setError("Could not take that picture. Check the camera permission and try again.");
+    }
   }
 
   const muted = rt.session?.isInputMuted ?? false;
@@ -259,6 +292,33 @@ export function VoiceCall() {
               >
                 {muted ? <MicOffIcon /> : <MicIcon />}
               </Button>
+              <Button
+                aria-label="Show the camera"
+                onClick={() => void show(captureCameraFrame)}
+                size="icon-lg"
+                variant="outline"
+              >
+                <CameraIcon />
+              </Button>
+              <Button
+                aria-label="Share a picture"
+                onClick={() => pictureInputRef.current?.click()}
+                size="icon-lg"
+                variant="outline"
+              >
+                <ImageIcon />
+              </Button>
+              <input
+                accept="image/*"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void show(() => imageObservation(file));
+                }}
+                ref={pictureInputRef}
+                type="file"
+              />
               <Button onClick={() => void endCall()} size="lg" variant="destructive">
                 <PhoneOffIcon />
                 End call
@@ -272,11 +332,13 @@ export function VoiceCall() {
           )}
         </div>
         <p className="text-sm text-muted-foreground">
-          {rt.status === "connected"
-            ? "On call. Talk naturally; you can interrupt at any time."
-            : rt.status === "connecting"
-              ? "Connecting…"
-              : "Calls end automatically after 10 minutes."}
+          {rt.status === "connected" && shown > 0
+            ? `${shown === 1 ? "1 picture goes" : `${shown} pictures go`} with your next question.`
+            : rt.status === "connected"
+              ? "On call. Talk naturally; you can interrupt at any time."
+              : rt.status === "connecting"
+                ? "Connecting…"
+                : "Calls end automatically after 10 minutes."}
         </p>
       </div>
     </div>

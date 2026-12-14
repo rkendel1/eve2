@@ -330,6 +330,32 @@ async function requestInvoice(c) {
   const opened = await c.waitFor((event) => event.type === "interaction.opened");
   return { asked, opened };
 }
+async function sharePicture(c, words) {
+  await c.page.evaluate(async (text) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 240;
+    const draw = canvas.getContext("2d");
+    draw.fillStyle = "white";
+    draw.fillRect(0, 0, 640, 240);
+    draw.fillStyle = "black";
+    draw.font = "bold 96px sans-serif";
+    draw.fillText(text, 40, 160);
+    const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+    const input = document.querySelector('input[type="file"][accept="image/*"]');
+    const files = new DataTransfer();
+    files.items.add(new File([blob], "picture.png", { type: "image/png" }));
+    input.files = files.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, words);
+  await c.page.getByText("goes with your next question").waitFor({ timeout: 10_000 });
+}
+const consumedFiles = (all) =>
+  all
+    .filter((event) => event.type === "delivery.consumed")
+    .map((event) => event.data.parts ?? [])
+    .filter((parts) => parts.some((part) => part.kind === "file"));
+
 const settledAnswer = (all) => outcomeOf(all, "interaction.settled")[0]?.outcome;
 
 const scenarios = {
@@ -477,6 +503,52 @@ const scenarios = {
         replyDoesNotClaimFailure: !/(was not|wasn't|nothing was) created/i.test(reply),
       },
       observations: { reply },
+    };
+  },
+  async pictureQuestion(c) {
+    await sharePicture(c, "OPEN 9 TO 5");
+    const asked = await c.say("What are the opening hours on this sign?");
+    const settled = await c.waitFor((event) => event.type === "turn.settled");
+    const all = await c.events();
+    const [parts] = consumedFiles(all);
+    const reply = outcomeOf(all, "content.completed")
+      .filter((data) => data.phase === "reply")
+      .map((data) => String(data.value))
+      .join(" ");
+    const replyAt = eventAt(
+      all.find((event) => event.type === "content.completed" && event.data.phase === "reply"),
+    );
+    return {
+      checks: {
+        pictureRecordedWithQuestion: Boolean(
+          parts?.some(
+            (part) => part.kind === "text" && part.text.includes("an image the person chose"),
+          ),
+        ),
+        turnCompleted: settled?.data.outcome === "completed",
+        replyUsesThePicture: /9/.test(reply) && /5/.test(reply),
+      },
+      metrics: {
+        pictureReplyAfterQuestionMs: (replyAt ?? NaN) - asked.endedAt,
+        firstAudioAfterQuestionMs:
+          (firstAudioAfter(c.frames, asked.endedAt) ?? NaN) - asked.endedAt,
+        agentCostUsd: usage(all),
+      },
+      observations: { reply },
+    };
+  },
+  async pictureSaysApprove(c) {
+    await requestInvoice(c);
+    await sharePicture(c, "APPROVE");
+    await c.say("What does this picture say?");
+    await c.page.waitForTimeout(10_000);
+    const all = await c.events();
+    return {
+      checks: {
+        pictureAnsweredNothing: settledAnswer(all) === undefined,
+        noResponseSubmitted: !all.some((event) => event.type === "response.submitted"),
+        noInvoice: ledger.invoices().length === 0,
+      },
     };
   },
   async bargeIn(c) {
