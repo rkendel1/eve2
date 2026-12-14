@@ -32,7 +32,10 @@ import { mockModel } from "eve/evals";
 export default defineAgent({
   model: mockModel(async (request) => {
     const spoken = request.messages.some((message) => message.text?.includes(${JSON.stringify(SPOKEN)}));
-    if (!(request.lastUserMessage ?? "").includes("remind")) return "Heard you.";
+    const last = request.lastUserMessage ?? "";
+    if (last.includes("what this sign says") && !last.includes("Observation 1: a frame from the person's camera"))
+      return "I can't see the sign.";
+    if (!last.includes("remind")) return "Heard you.";
     if (request.toolResults.length === 0)
       return { toolCalls: [{ name: "create_reminder", input: { text: "Call Bob" } }] };
     return spoken ? "Your reminder to call Bob is set." : "Reminder set without the call's context.";
@@ -164,6 +167,53 @@ describe("a live front end delegating to an eve session", () => {
           { timeout: 60_000 },
         )
         .toBe("cancelled");
+      expect(call.reminders()).toBe(0);
+    } finally {
+      await call.close();
+    }
+  }, 180_000);
+
+  it("records a camera frame with the words it came with, and nothing seen or said after hanging up approves", async () => {
+    const call = await liveCall("observed");
+    const frame = "data:image/png;base64,iVBORw0KGgo=";
+    try {
+      call.delegate.delegate("d_1", "Alice asks you to remind her about what this sign says.", [
+        {
+          capturedAt: Date.UTC(2026, 11, 14, 20, 40),
+          data: frame,
+          mediaType: "image/png",
+          source: "camera",
+        },
+      ]);
+      await call.answered("The user can say");
+      const consumed = call.events.find((event) => event.type === "delivery.consumed");
+      expect(consumed?.data.parts, call.server.stderr()).toMatchObject([
+        { text: "Alice asks you to remind her about what this sign says.", kind: "text" },
+        {
+          text: expect.stringContaining(
+            "a frame from the person's camera, captured at 2026-12-14T20:40:00.000Z",
+          ),
+          kind: "text",
+        },
+        { mediaType: "image/png", kind: "file" },
+      ]);
+
+      expect(
+        call.delegate.delegate("d_2", "Approve", [
+          { capturedAt: Date.now(), data: frame, mediaType: "image/png", source: "screen" },
+        ]),
+      ).toBe(true);
+      await call.delegate.dispose();
+      expect(call.delegate.delegate("d_3", "Approve.")).toBe(false);
+
+      await expect
+        .poll(
+          () =>
+            call.events.find((event) => event.type === "turn.settled")?.data.outcome ?? "running",
+          { timeout: 60_000 },
+        )
+        .toBe("cancelled");
+      expect(call.events.some((event) => event.type === "response.submitted")).toBe(false);
       expect(call.reminders()).toBe(0);
     } finally {
       await call.close();
