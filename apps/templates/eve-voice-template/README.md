@@ -21,7 +21,7 @@ Browser
  ├─ useRealtime (@ai-sdk/react) ── WebSocket ──▶ AI Gateway (openai/gpt-live-1)
  │     │ delegations and the user's words   ▲ progress (silent), answers (spoken)
  │     ▼                                    │
- ├─ VoiceDelegate ──────────────────────────┘
+ ├─ LiveDelegate (eve/experimental/live) ──┘
  │     │ requests and spoken approvals
  │     ▼
  ├─ useEveAgent (eve/react) ── /eve/v1/session ──▶ eve agent (tools, approvals, durable session)
@@ -71,7 +71,7 @@ Open http://localhost:3000 and allow microphone access. `pnpm dev` starts only t
 
 - **Agent:** `agent/agent.ts` (model), `agent/instructions.md`, and `agent/tools/`.
 - **Voice behavior:** `apps/web/lib/voice-config.ts` holds GPT-Live-1's instructions, the per-turn voice context sent to eve, and the call length cap.
-- **Delegation and approvals:** `apps/web/lib/voice-delegate.ts` decides what reaches eve and GPT-Live-1, and how spoken replies answer prompts.
+- **Delegation and approvals:** `LiveDelegate` from `eve/experimental/live` decides what reaches eve and GPT-Live-1, and how spoken replies answer prompts. `apps/web/components/voice-call.tsx` maps its relays onto GPT-Live-1's context channels.
 - **Chat UI:** `apps/web/app/_components/agent-message.tsx`, `apps/web/components/`, and `apps/web/app/globals.css` come from the [eve Web Chat registry](https://eve.dev/docs/channels/eve).
 
 ## Limitations
