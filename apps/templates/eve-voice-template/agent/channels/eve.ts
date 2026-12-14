@@ -4,5 +4,6 @@ import { betterAuthEveAuth, passwordEveAuth } from "../../apps/web/lib/eve-auth"
 
 export default eveChannel({
   auth: [betterAuthEveAuth, passwordEveAuth, vercelOidc(), localDev()],
-  uploadPolicy: "disabled",
+  // Camera frames and chosen pictures reach the agent as JPEG images under 4 MB.
+  uploadPolicy: { allowedMediaTypes: ["image/jpeg"], maxBytes: 4 * 1024 * 1024 },
 });

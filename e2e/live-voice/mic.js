@@ -1,5 +1,6 @@
 // Injected before the page loads. Replaces the microphone with a WebAudio stream the harness
-// controls: silence until window.__speak(base64Wav) plays one utterance. Returns timestamps
+// controls: silence until window.__speak(base64Wav) plays one utterance. Camera requests go to
+// the browser's own (fake, under the harness) camera. Returns timestamps
 // (performance.timeOrigin-based ms) for when the speech started and ended.
 (() => {
   let context;
@@ -9,9 +10,9 @@
     destination ??= context.createMediaStreamDestination();
     return { context, destination };
   };
+  const realGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = async (constraints) => {
-    if (!constraints || !constraints.audio)
-      throw new DOMException("No camera here", "NotFoundError");
+    if (!constraints || !constraints.audio) return realGetUserMedia(constraints);
     const { context: audio, destination: out } = ready();
     if (audio.state === "suspended") await audio.resume();
     return out.stream;
