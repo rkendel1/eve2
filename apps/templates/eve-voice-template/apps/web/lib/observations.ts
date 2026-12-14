@@ -31,7 +31,7 @@ export async function captureCameraFrame(): Promise<LiveObservation> {
     await video.play();
     const capturedAt = Date.now();
     const data = encode(video, video.videoWidth, video.videoHeight);
-    return { capturedAt, data, mediaType: "image/jpeg", source: "camera" };
+    return { capturedAt, data, id: crypto.randomUUID(), mediaType: "image/jpeg", source: "camera" };
   } finally {
     for (const track of stream.getTracks()) track.stop();
   }
@@ -42,7 +42,13 @@ export async function imageObservation(file: File): Promise<LiveObservation> {
   const bitmap = await createImageBitmap(file);
   try {
     const data = encode(bitmap, bitmap.width, bitmap.height);
-    return { capturedAt: Date.now(), data, mediaType: "image/jpeg", source: "image" };
+    return {
+      capturedAt: Date.now(),
+      data,
+      id: crypto.randomUUID(),
+      mediaType: "image/jpeg",
+      source: "file",
+    };
   } finally {
     bitmap.close();
   }
