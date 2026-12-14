@@ -158,8 +158,24 @@ describe("file part observations", () => {
     });
   });
 
+  it("keeps the consent an observation was made under, and the words a front end heard", () => {
+    const observation = {
+      capturedAt: "2026-12-14T20:40:00.000Z",
+      consentId: "g-mic",
+      id: "d_1:words",
+      source: "microphone",
+    };
+    expect(
+      parseSessionMessageBody({ message: [{ type: "text", text: "Hello", observation }] }),
+    ).toMatchObject({ message: [{ type: "text", text: "Hello", observation }] });
+  });
+
   it.each([
     ["a string", "camera"],
+    [
+      "an empty consent id",
+      { capturedAt: "2026-12-14T20:40:00Z", consentId: "", id: "obs_1", source: "camera" },
+    ],
     ["no id", { capturedAt: "2026-12-14T20:40:00Z", source: "camera" }],
     ["an uppercase source", { capturedAt: "2026-12-14T20:40:00Z", id: "obs_1", source: "Camera" }],
     ["an unreadable time", { capturedAt: "yesterday", id: "obs_1", source: "camera" }],
@@ -172,7 +188,7 @@ describe("file part observations", () => {
     expect(result).toBeInstanceOf(Response);
     expect((result as Response).status).toBe(400);
     await expect((result as Response).json()).resolves.toMatchObject({
-      error: expect.stringContaining("Invalid file part 'observation'"),
+      error: expect.stringContaining("Invalid message part 'observation'"),
     });
   });
 });

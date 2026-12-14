@@ -9,6 +9,7 @@ import {
   MAX_MESSAGE_PARTS,
   type MessageContent,
   type MessageFilePart,
+  type MessageObservation,
   type MessagePart,
 } from "#shared/message-content.js";
 import type { SendTurnOptions } from "./types.js";
@@ -47,6 +48,12 @@ export interface LiveDelegateOptions {
    * presented. eve never persists it, so the agent's instructions stay surface-neutral.
    */
   readonly clientContext?: SendTurnOptions["clientContext"];
+  /**
+   * The person's consent to the microphone for this call, such as an AuthBoundry capture grant id.
+   * When set, the words of each delegation are sent as a `microphone` observation made under it, so
+   * the eve channel's `observationAccess` policy refuses them once that consent ends.
+   */
+  readonly microphoneConsentId?: string;
 }
 
 /**
@@ -65,6 +72,11 @@ export interface LiveObservation {
   readonly data: MessageFilePart["data"];
   /** When it was captured, in milliseconds since the epoch. */
   readonly capturedAt: number;
+  /**
+   * The person's consent the capture was made under, such as an AuthBoundry capture grant id. The
+   * eve channel's `observationAccess` policy checks it before the observation joins the session.
+   */
+  readonly consentId?: string;
 }
 
 const SOURCE_LABEL: Record<LiveObservation["source"], string> = {
@@ -122,7 +134,11 @@ export class LiveDelegate {
   ): boolean {
     if (this.#disposed) return false;
     const fresh = observations.filter((observation) => !this.#sent.has(observation.id));
-    const message = withObservations(delegationId, request, fresh);
+    const message = withObservations(
+      delegationId,
+      heard(delegationId, request, this.#options.microphoneConsentId),
+      fresh,
+    );
     for (const observation of fresh) this.#sent.add(observation.id);
     const words = typeof request === "string" && observations.length === 0 ? request : undefined;
     const prompt = words !== undefined && this.#held ? this.#open[0] : undefined;
@@ -257,6 +273,27 @@ export class LiveDelegate {
   }
 }
 
+function heard(
+  delegationId: string,
+  request: MessageContent,
+  consentId: string | undefined,
+): MessageContent {
+  if (consentId === undefined || typeof request !== "string") return request;
+  return [
+    {
+      observation: {
+        capturedAt: new Date().toISOString(),
+        consentId,
+        correlationId: delegationId,
+        id: `${delegationId}:words`,
+        source: "microphone",
+      },
+      text: request,
+      type: "text",
+    },
+  ];
+}
+
 function withObservations(
   delegationId: string,
   request: MessageContent,
@@ -276,6 +313,13 @@ function withObservations(
     ...words,
     ...ordered.flatMap((observation, index): MessagePart[] => {
       const capturedAt = new Date(observation.capturedAt).toISOString();
+      const recorded: { -readonly [K in keyof MessageObservation]: MessageObservation[K] } = {
+        capturedAt,
+        correlationId: delegationId,
+        id: observation.id,
+        source: observation.source,
+      };
+      if (observation.consentId !== undefined) recorded.consentId = observation.consentId;
       return [
         {
           text:
@@ -287,12 +331,7 @@ function withObservations(
         {
           data: observation.data,
           mediaType: observation.mediaType,
-          observation: {
-            capturedAt,
-            correlationId: delegationId,
-            id: observation.id,
-            source: observation.source,
-          },
+          observation: recorded,
           type: "file",
         },
       ];

@@ -564,11 +564,11 @@ function parseObservation(raw: unknown): MessageObservation | undefined | Respon
   if (raw === undefined) return undefined;
   const invalid = (detail: string) =>
     Response.json(
-      { error: `Invalid file part 'observation': ${detail}`, ok: false },
+      { error: `Invalid message part 'observation': ${detail}`, ok: false },
       { status: 400 },
     );
   if (raw === null || typeof raw !== "object") return invalid("expected an object.");
-  const { capturedAt, correlationId, id, source } = raw as Record<string, unknown>;
+  const { capturedAt, consentId, correlationId, id, source } = raw as Record<string, unknown>;
   if (typeof id !== "string" || id.length === 0 || id.length > MAX_OBSERVATION_ID)
     return invalid(`'id' must be a string of 1 to ${MAX_OBSERVATION_ID} characters.`);
   if (typeof source !== "string" || !OBSERVATION_SOURCE.test(source))
@@ -586,12 +586,20 @@ function parseObservation(raw: unknown): MessageObservation | undefined | Respon
       correlationId.length > MAX_OBSERVATION_ID)
   )
     return invalid(`'correlationId' must be a string of 1 to ${MAX_OBSERVATION_ID} characters.`);
+  if (
+    consentId !== undefined &&
+    (typeof consentId !== "string" ||
+      consentId.length === 0 ||
+      consentId.length > MAX_OBSERVATION_ID)
+  )
+    return invalid(`'consentId' must be a string of 1 to ${MAX_OBSERVATION_ID} characters.`);
   const observation: { -readonly [K in keyof MessageObservation]: MessageObservation[K] } = {
     capturedAt: new Date(capturedAt).toISOString(),
     id,
     source,
   };
   if (correlationId !== undefined) observation.correlationId = correlationId;
+  if (consentId !== undefined) observation.consentId = consentId;
   return observation;
 }
 
@@ -611,7 +619,11 @@ function parseMessagePart(raw: unknown): MessageTextPart | MessageFilePart | Res
         { status: 400 },
       );
     }
-    return { type: "text", text: part.text };
+    const observation = parseObservation(part.observation);
+    if (observation instanceof Response) return observation;
+    return observation === undefined
+      ? { type: "text", text: part.text }
+      : { type: "text", text: part.text, observation };
   }
 
   if (part.type === "file") {

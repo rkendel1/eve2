@@ -201,7 +201,12 @@ export type { JsonValue } from "./json.js";
 
 /** One part of what a person sent. The kind set is open. */
 export type UserPart =
-  | { readonly kind: "text"; readonly text: string }
+  | {
+      readonly kind: "text";
+      readonly text: string;
+      /** Where the words came from, when a front end heard them rather than the person typing. */
+      readonly observation?: MessageObservation;
+    }
   | {
       readonly kind: "file";
       readonly mediaType: string;
@@ -225,10 +230,18 @@ export type UserPart =
 export interface MessageObservation {
   /** Unique within the session, so a repeat of the same observation can be recognized. */
   readonly id: string;
-  /** How it was obtained: `camera`, `screen`, or `file`. Other front ends may name new sources. */
+  /**
+   * How it was obtained: `microphone` (words the front end heard), `camera`, `screen`, or `file`.
+   * Other front ends may name new sources.
+   */
   readonly source: string;
   /** When it was captured, as an ISO 8601 timestamp. */
   readonly capturedAt: string;
   /** The front end's id for the utterance or request it accompanies. */
   readonly correlationId?: string;
+  /**
+   * The person's consent the capture was made under, such as an AuthBoundry capture grant id. The
+   * channel's `observationAccess` policy decides whether it is in force; eve records it unchecked.
+   */
+  readonly consentId?: string;
 }

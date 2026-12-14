@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { Client } from "../../src/client/client.js";
+import { ClientError } from "../../src/client/client-error.js";
 import { LiveDelegate, type LiveRelayKind } from "../../src/client/live-delegate.js";
 import type { SessionStreamEvent } from "../../src/protocol/session-event.js";
 import { buildApplication } from "../../src/internal/nitro/host.js";
@@ -59,9 +60,25 @@ export default defineTool({
   },
 });`,
         "agent/instructions.md": "Create reminders when asked.\n",
-        "agent/channels/eve.ts": `import { extractBearerToken } from "eve/channels/auth";
+        "agent/channels/eve.ts": `import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { extractBearerToken } from "eve/channels/auth";
 import { eveChannel } from "eve/channels/eve";
 export default eveChannel({
+  observationAccess: ({ caller, observations, sessionId }) => {
+    const grants = JSON.parse(readFileSync(join(process.env.LIVE_SCRATCH!, "grants.json"), "utf8"));
+    return observations.every((observation) => {
+      const grant = observation.consentId === undefined ? undefined : grants[observation.consentId];
+      return (
+        grant !== undefined &&
+        grant.status === "active" &&
+        grant.principal === caller.principalId &&
+        grant.session === sessionId &&
+        grant.capabilities.includes("capture." + observation.source) &&
+        Date.parse(grant.expiresAt) > Date.now()
+      );
+    });
+  },
   auth: [
     (request) => {
       const person = extractBearerToken(request.headers.get("authorization"));
@@ -83,18 +100,42 @@ afterAll(async () => {
   await rm(root, { force: true, recursive: true });
 });
 
-async function liveCall(name: string) {
+interface TestGrant {
+  readonly capabilities: readonly string[];
+  readonly expiresAt: string;
+  readonly principal: string;
+  readonly session: string;
+  readonly status: "active" | "revoked";
+}
+
+async function liveCall(name: string, options: { readonly microphoneConsentId?: string } = {}) {
   const scratch = join(root, name);
+  await mkdir(scratch, { recursive: true });
+  const grants: Record<string, TestGrant> = {};
+  const saveGrants = () => writeFileSync(join(scratch, "grants.json"), JSON.stringify(grants));
+  saveGrants();
   const server = await startPackagedEveStart(app.appRoot, {
     env: withoutVercelEnv({ LIVE_SCRATCH: scratch }),
   });
-  await import("node:fs/promises").then((fs) => fs.mkdir(scratch, { recursive: true }));
   const client = new Client({ baseUrl: server.url, auth: ALICE });
   const { session } = await client.sessions.create();
+  const grant = (id: string, change: Partial<TestGrant> = {}) => {
+    grants[id] = {
+      capabilities: ["capture.camera", "capture.microphone"],
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      principal: "alice",
+      session: session.id,
+      status: "active",
+      ...grants[id],
+      ...change,
+    };
+    saveGrants();
+  };
   const relayed: { id: string; kind: LiveRelayKind; text: string }[] = [];
   const events: SessionStreamEvent[] = [];
   const delegate = new LiveDelegate({
     clientContext: SPOKEN,
+    microphoneConsentId: options.microphoneConsentId,
     relay: async (id, kind, text) => {
       relayed.push({ id, kind, text });
     },
@@ -142,6 +183,7 @@ async function liveCall(name: string) {
     close,
     delegate,
     events,
+    grant,
     ofType,
     relayed,
     reminders,
@@ -207,9 +249,11 @@ describe("a live front end delegating to an eve session", () => {
     const call = await liveCall("observed");
     const frame = "data:image/png;base64,iVBORw0KGgo=";
     try {
+      call.grant("g_camera");
       call.delegate.delegate("d_1", "Alice asks you to remind her about what this sign says.", [
         {
           capturedAt: Date.UTC(2026, 11, 14, 20, 40),
+          consentId: "g_camera",
           data: frame,
           id: "obs_sign",
           mediaType: "image/png",
@@ -231,6 +275,7 @@ describe("a live front end delegating to an eve session", () => {
           mediaType: "image/png",
           observation: {
             capturedAt: "2026-12-14T20:40:00.000Z",
+            consentId: "g_camera",
             correlationId: "d_1",
             id: "obs_sign",
             source: "camera",
@@ -242,6 +287,7 @@ describe("a live front end delegating to an eve session", () => {
         call.delegate.delegate("d_2", "Approve", [
           {
             capturedAt: Date.now(),
+            consentId: "g_camera",
             data: frame,
             id: "obs_screen",
             mediaType: "image/png",
@@ -288,6 +334,94 @@ describe("a live front end delegating to an eve session", () => {
       expect(
         call.ofType("delivery.admitted").map((event) => event.data.principal?.id),
       ).not.toContain("bob");
+    } finally {
+      await call.close();
+    }
+  }, 180_000);
+});
+
+describe("observations under a person's capture consent (file-backed mock consent authority)", () => {
+  const heard = (consentId: string, id: string) => [
+    {
+      observation: {
+        capturedAt: new Date().toISOString(),
+        consentId,
+        correlationId: id,
+        id,
+        source: "microphone",
+      },
+      text: `Words heard for ${id}.`,
+      type: "text" as const,
+    },
+  ];
+  const refusal = (promise: Promise<unknown>) =>
+    promise.then(
+      () => undefined,
+      (error: unknown) =>
+        ClientError.is(error) ? { code: error.code, status: error.status } : String(error),
+    );
+
+  it("accepts only observations a live, matching grant covers, and records the grant with each", async () => {
+    const call = await liveCall("consent-binding");
+    try {
+      expect(await refusal(call.session.send(heard("g_missing", "o_1")))).toEqual({
+        code: "observations_not_authorized",
+        status: 403,
+      });
+      call.grant("g_bob", { principal: "bob" });
+      call.grant("g_elsewhere", { session: "session_of_another_call" });
+      call.grant("g_camera_only", { capabilities: ["capture.camera"] });
+      call.grant("g_expired", { expiresAt: new Date(Date.now() - 1_000).toISOString() });
+      for (const consentId of ["g_bob", "g_elsewhere", "g_camera_only", "g_expired"]) {
+        expect(
+          await refusal(call.session.send(heard(consentId, `o_${consentId}`))),
+          consentId,
+        ).toMatchObject({ status: 403 });
+      }
+      expect(call.ofType("delivery.admitted")).toEqual([]);
+
+      call.grant("g_mic");
+      await call.session.send(heard("g_mic", "o_ok"));
+      await expect.poll(() => call.ofType("delivery.consumed").length, { timeout: 60_000 }).toBe(1);
+      expect(call.ofType("delivery.consumed")[0]?.data.parts).toMatchObject([
+        { kind: "text", observation: { consentId: "g_mic", id: "o_ok", source: "microphone" } },
+      ]);
+    } finally {
+      await call.close();
+    }
+  }, 180_000);
+
+  it("refuses words heard after the person revokes their microphone consent mid-call, until they grant it again", async () => {
+    const call = await liveCall("consent-revoked", { microphoneConsentId: "g_mic" });
+    try {
+      call.grant("g_mic");
+      expect(call.delegate.delegate("d_1", "Alice says hello.")).toBe(true);
+      await call.answered("Heard you.");
+
+      call.grant("g_mic", { status: "revoked" });
+      expect(call.delegate.delegate("d_2", "Alice keeps talking.")).toBe(true);
+      await call.answered("The agent could not finish that request.");
+      expect(await refusal(call.session.send(heard("g_mic", "o_replayed")))).toMatchObject({
+        status: 403,
+      });
+
+      const reconnected = new LiveDelegate({
+        microphoneConsentId: "g_mic",
+        relay: async () => {},
+        session: call.session,
+      });
+      reconnected.delegate("d_3", "Alice is back.");
+      call.grant("g_mic_renewed");
+      await call.session.send(heard("g_mic_renewed", "o_renewed"));
+      await expect.poll(() => call.ofType("delivery.consumed").length, { timeout: 60_000 }).toBe(2);
+      expect(
+        call
+          .ofType("delivery.consumed")
+          .flatMap((event) => event.data.parts)
+          .map((part) => ("observation" in part ? part.observation?.consentId : undefined)),
+      ).toEqual(["g_mic", "g_mic_renewed"]);
+      expect(JSON.stringify(call.events)).not.toContain("Alice keeps talking.");
+      expect(JSON.stringify(call.events)).not.toContain("Alice is back.");
     } finally {
       await call.close();
     }

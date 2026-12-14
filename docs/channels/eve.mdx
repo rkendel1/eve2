@@ -137,6 +137,29 @@ export default eveChannel({
 
 `fetchFile` follows the [custom channel contract](./custom#file-uploads): return bytes to save the file to the sandbox, or `null` for a URL that isn't yours. eve downloads a public `https:` URL itself and passes any other URL to the model as a note. `uploadPolicy` also checks fetched and downloaded files by their actual bytes and detected media type. A violating file reaches the model as a note instead of failing the request. See [Inbound attachments](../sandbox#inbound-attachments) for how eve stores files and shows them to the model.
 
+### Send observations
+
+A part can carry an `observation`: what a live front end heard or saw for the person (`id`, `source` such as `microphone` or `camera`, `capturedAt`, `correlationId`, and the `consentId` of the person's grant). eve refuses every message with observations unless `observationAccess` allows it, and records the observation with the part. Ask the authority that holds the person's consent on every call, so a revoked grant is refused from the next message:
+
+```ts title="agent/channels/eve.ts"
+import { eveChannel } from "eve/channels/eve";
+import { myAuth } from "../lib/auth";
+import { consentAllows } from "../lib/consent";
+
+export default eveChannel({
+  auth: [myAuth()],
+  observationAccess: async ({ caller, observations, sessionId }) => {
+    for (const { consentId, source } of observations) {
+      if (!consentId || !(await consentAllows(caller.principalId, sessionId, source, consentId)))
+        return false;
+    }
+    return true;
+  },
+});
+```
+
+A refusal is `403 observations_not_authorized`; a policy that throws is `503` with the same code. Create the session first: a message that creates one can't carry observations.
+
 ### Stream events
 
 Stream a session as newline-delimited JSON from `GET /eve/v1/session/:sessionId/stream`. The [session protocol](../concepts/sessions-runs-and-streaming#stream-a-session) defines the event set, envelopes, cursors, and reconnection behavior.
