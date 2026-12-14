@@ -445,6 +445,12 @@
       "import": "./dist/src/public/experimental/host/index.js",
       "default": "./dist/src/public/experimental/host/index.js"
     },
+    "./experimental/live": {
+      "eve-source": "./src/public/experimental/live/index.ts",
+      "types": "./dist/src/public/experimental/live/index.d.ts",
+      "import": "./dist/src/public/experimental/live/index.js",
+      "default": "./dist/src/public/experimental/live/index.js"
+    },
     "./experimental/sandbox/just-bash": {
       "eve-source": "./src/public/experimental/sandbox/just-bash.ts",
       "types": "./dist/src/public/experimental/sandbox/just-bash.d.ts",

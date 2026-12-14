@@ -1,0 +1,229 @@
+import { answerFromText } from "#channel/resolve-text.js";
+import type { SessionStreamEvent } from "#protocol/session-event.js";
+import type {
+  InteractionOption,
+  InteractionRequest,
+} from "#protocol/session-events/families/interaction.js";
+import type { Answer } from "#protocol/session-events/families/response.js";
+import type { SendTurnOptions } from "./types.js";
+
+/**
+ * What the live front end receives from a {@link LiveDelegate}: `progress` is for its awareness
+ * only and must not be presented to the person; `answer` is for the front end to present in
+ * its own modality, such as speech.
+ */
+export type LiveRelayKind = "progress" | "answer";
+
+/**
+ * The eve session commands a {@link LiveDelegate} uses. `useEveAgent` from `eve/react`, its Vue
+ * and Svelte counterparts, and a `ClientSession` from `eve/client` all satisfy it.
+ */
+export interface LiveDelegateSession {
+  readonly send: (
+    message: string,
+    options: { readonly clientContext?: SendTurnOptions["clientContext"] },
+  ) => Promise<unknown>;
+  readonly respond: (answers: readonly Answer[]) => Promise<unknown>;
+  readonly cancel: () => Promise<unknown>;
+}
+
+/** Options for a {@link LiveDelegate}. */
+export interface LiveDelegateOptions {
+  /** The durable eve session that does the work. One live call is one session. */
+  readonly session: LiveDelegateSession;
+  /**
+   * Delivers text to the live front end for the delegation that asked for it. The front end
+   * owns presentation: a voice model speaks an `answer` and keeps `progress` silent.
+   */
+  readonly relay: (delegationId: string, kind: LiveRelayKind, text: string) => Promise<void>;
+  /**
+   * Ephemeral per-turn context sent with every delegated request, such as how the reply will be
+   * presented. eve never persists it, so the agent's instructions stay surface-neutral.
+   */
+  readonly clientContext?: SendTurnOptions["clientContext"];
+}
+
+type OpenPrompt = InteractionRequest & { readonly interactionId: string };
+
+const FILLER = new Set(["it", "ok", "okay", "please", "that", "yeah", "yes"]);
+
+/**
+ * Connects a live conversational front end, such as a realtime speech model, to one durable eve
+ * session. The front end listens, talks, and takes turns; eve runs tools, asks for approvals,
+ * and keeps the conversation's state. Forward the front end's delegations to {@link delegate},
+ * every session stream event to {@link observe}, and the session's turn settlement to
+ * {@link settled}.
+ *
+ * Delegations run one at a time so each answer reaches the delegation that asked for it. While a
+ * turn waits on a prompt, a delegation answers it only when the person's words name one of its
+ * options, after dropping punctuation and filler, by the same matching eve applies to a typed
+ * reply. The front end's own words never answer a prompt, and sign-ins and free-text questions
+ * are left to the person on screen.
+ *
+ * @experimental
+ */
+export class LiveDelegate {
+  #current: string | undefined;
+  #answered = false;
+  #prompts: string[] = [];
+  #open: OpenPrompt[] = [];
+  #held = false;
+  #idle = true;
+  readonly #queue: { readonly id: string; readonly request: string }[] = [];
+  #disposed = false;
+  readonly #options: LiveDelegateOptions;
+
+  constructor(options: LiveDelegateOptions) {
+    this.#options = options;
+  }
+
+  /**
+   * Hands the person's request for a front-end delegation to eve. Returns `true` when the
+   * request goes to the agent as a message and `false` when it answered the open prompt.
+   */
+  delegate(delegationId: string, request: string): boolean {
+    const prompt = this.#held ? this.#open[0] : undefined;
+    const option = prompt && spokenOption(request, prompt);
+    if (prompt && option) {
+      this.#open.shift();
+      void this.#options.session
+        .respond([{ interactionId: prompt.interactionId, optionId: option.id }])
+        .catch(() => {});
+      this.#relay(delegationId, "answer", `The user's answer was recorded: ${option.label}.`);
+      return false;
+    }
+
+    this.#queue.push({ id: delegationId, request });
+    if (this.#held)
+      this.#relay(
+        delegationId,
+        "answer",
+        "The agent will get to this once the user finishes the step on screen.",
+      );
+    this.#drain();
+    return true;
+  }
+
+  /** Call once the session's current turn has fully settled, such as from `onFinish`. */
+  settled(): void {
+    this.#idle = true;
+    this.#drain();
+  }
+
+  /** Forward every session stream event. */
+  observe(event: SessionStreamEvent): void {
+    const id = this.#current;
+    if (id === undefined || this.#disposed) return;
+
+    switch (event.type) {
+      case "call.requested":
+        this.#relay(
+          id,
+          "progress",
+          `The agent is running ${event.data.capability.label ?? event.data.capability.name}.`,
+        );
+        return;
+      case "content.completed":
+        if (
+          event.data.kind !== "text" ||
+          event.data.phase !== "reply" ||
+          event.data.interrupted ||
+          typeof event.data.value !== "string" ||
+          !event.data.value.trim()
+        )
+          return;
+        this.#answered = true;
+        this.#relay(id, "answer", event.data.value.trim());
+        return;
+      case "interaction.opened":
+        this.#open.push({ ...event.data.request, interactionId: event.data.interactionId });
+        this.#prompts.push(event.data.request.prompt);
+        return;
+      case "interaction.settled":
+        this.#open = this.#open.filter(
+          (prompt) => prompt.interactionId !== event.data.interactionId,
+        );
+        return;
+      case "turn.paused": {
+        this.#held = true;
+        const choices = (this.#open[0]?.options ?? []).map((option) => option.label).join(" or ");
+        this.#relay(
+          id,
+          "answer",
+          this.#prompts.length === 0
+            ? "The agent needs the user to finish a step on screen, such as signing in."
+            : `The agent needs the user's answer: ${this.#prompts.join(" ")} ` +
+                (choices ? `The user can say ${choices}, or use the buttons on screen.` : ""),
+        );
+        this.#prompts = [];
+        return;
+      }
+      case "model.started":
+        this.#held = false;
+        this.#idle = false;
+        return;
+      case "turn.settled":
+        if (event.data.outcome === "failed") {
+          this.fail();
+          return;
+        }
+        if (event.data.outcome === "completed" && !this.#answered)
+          this.#relay(id, "answer", "The agent finished without a reply.");
+        this.#current = undefined;
+        this.#held = false;
+        return;
+    }
+  }
+
+  /** Call when a send fails before the session streams anything back. */
+  fail(): void {
+    if (this.#current === undefined || this.#disposed) return;
+    this.#relay(this.#current, "answer", "The agent could not finish that request.");
+    this.#current = undefined;
+  }
+
+  /** Drops queued requests and cancels the running turn. Ending the call alone leaves it running. */
+  async dispose(): Promise<void> {
+    this.#disposed = true;
+    this.#queue.length = 0;
+    if (this.#current !== undefined) await this.#options.session.cancel().catch(() => {});
+  }
+
+  #drain(): void {
+    if (!this.#idle || this.#current !== undefined || this.#disposed) return;
+    const next = this.#queue.shift();
+    if (!next) return;
+
+    this.#current = next.id;
+    this.#answered = false;
+    this.#prompts = [];
+    this.#open = [];
+    this.#held = false;
+    this.#idle = false;
+    void this.#options.session
+      .send(next.request, { clientContext: this.#options.clientContext })
+      .catch(() => {
+        this.fail();
+        this.settled();
+      });
+  }
+
+  #relay(delegationId: string, kind: LiveRelayKind, text: string): void {
+    if (this.#disposed) return;
+    void this.#options.relay(delegationId, kind, text).catch(() => {});
+  }
+}
+
+function spokenOption(reply: string, prompt: OpenPrompt): InteractionOption | undefined {
+  const options = prompt.options;
+  if (prompt.kind === "sign-in" || options === undefined || options.length === 0) return undefined;
+  const words = reply.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+  const text = words.filter((word) => !FILLER.has(word)).join(" ");
+  const answer = answerFromText(text, {
+    interactionId: prompt.interactionId,
+    request: { options },
+  });
+  return answer?.optionId === undefined
+    ? undefined
+    : options.find((option) => option.id === answer.optionId);
+}
