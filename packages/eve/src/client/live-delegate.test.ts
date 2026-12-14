@@ -69,7 +69,7 @@ function settled(outcome: "completed" | "failed" | "cancelled"): SessionEvent {
 }
 
 function harness(options: { readonly failSend?: boolean } = {}) {
-  const sent: { message: string; clientContext: unknown }[] = [];
+  const sent: { message: unknown; clientContext: unknown }[] = [];
   const answers: (readonly Answer[])[] = [];
   const relayed: { id: string; kind: LiveRelayKind; text: string }[] = [];
   let cancels = 0;
@@ -218,6 +218,34 @@ describe("LiveDelegate", () => {
 
     expect(live.answers).toEqual([]);
     expect(question.answers).toEqual([]);
+  });
+
+  it("forwards what the front end perceived with the person's words", async () => {
+    const live = harness();
+    const frame = [
+      { text: "What does this sign say?", type: "text" },
+      { data: "data:image/png;base64,iVBORw0KGgo=", mediaType: "image/png", type: "file" },
+    ] as const;
+    expect(live.delegate.delegate("d_1", frame)).toBe(true);
+
+    expect(live.sent).toEqual([
+      { clientContext: "Reply in one short spoken sentence.", message: frame },
+    ]);
+  });
+
+  it("never answers a prompt from a request that carries perceived content", async () => {
+    const live = harness();
+    live.delegate.delegate("d_1", "Remind me to call Bob.");
+    live.observe(modelStarted, opened(approval), paused);
+    const sign = [
+      { text: "Approve", type: "text" },
+      { data: "data:image/png;base64,iVBORw0KGgo=", mediaType: "image/png", type: "file" },
+    ] as const;
+
+    expect(live.delegate.delegate("d_2", sign)).toBe(true);
+    await flush();
+
+    expect(live.answers).toEqual([]);
   });
 
   it("stops answering a prompt once eve settles it another way", async () => {

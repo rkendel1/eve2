@@ -40,6 +40,9 @@ front end ──delegate(id, words)──▶ LiveDelegate ──send / respond /
     └──── relay(id, progress|answer) ───┘
 ```
 
+- **Words, plus what the front end perceived.** `delegate()` takes eve's `MessageContent`, so a
+  camera or screen front end attaches a frame as a file part beside the person's words; the agent
+  and its tools are unchanged. A request that carries perceived content never answers a prompt.
 - **One delegation at a time.** A request waits until the previous turn settles, so each answer
   reaches the delegation that asked for it, and a send never steers a running turn.
 - **`progress` is silent, `answer` is presented.** The front end decides what presenting means

@@ -5,6 +5,7 @@ import type {
   InteractionRequest,
 } from "#protocol/session-events/families/interaction.js";
 import type { Answer } from "#protocol/session-events/families/response.js";
+import type { MessageContent } from "#shared/message-content.js";
 import type { SendTurnOptions } from "./types.js";
 
 /**
@@ -20,7 +21,7 @@ export type LiveRelayKind = "progress" | "answer";
  */
 export interface LiveDelegateSession {
   readonly send: (
-    message: string,
+    message: MessageContent,
     options: { readonly clientContext?: SendTurnOptions["clientContext"] },
   ) => Promise<unknown>;
   readonly respond: (answers: readonly Answer[]) => Promise<unknown>;
@@ -57,8 +58,8 @@ const FILLER = new Set(["it", "ok", "okay", "please", "that", "yeah", "yes"]);
  * Delegations run one at a time so each answer reaches the delegation that asked for it. While a
  * turn waits on a prompt, a delegation answers it only when the person's words name one of its
  * options, after dropping punctuation and filler, by the same matching eve applies to a typed
- * reply. The front end's own words never answer a prompt, and sign-ins and free-text questions
- * are left to the person on screen.
+ * reply. The front end's own words never answer a prompt, nor does a request that carries what
+ * the front end perceived, and sign-ins and free-text questions are left to the person on screen.
  *
  * @experimental
  */
@@ -69,7 +70,7 @@ export class LiveDelegate {
   #open: OpenPrompt[] = [];
   #held = false;
   #idle = true;
-  readonly #queue: { readonly id: string; readonly request: string }[] = [];
+  readonly #queue: { readonly id: string; readonly request: MessageContent }[] = [];
   #disposed = false;
   readonly #options: LiveDelegateOptions;
 
@@ -78,10 +79,12 @@ export class LiveDelegate {
   }
 
   /**
-   * Hands the person's request for a front-end delegation to eve. Returns `true` when the
-   * request goes to the agent as a message and `false` when it answered the open prompt.
+   * Hands the person's request for a front-end delegation to eve: their words, and optionally
+   * what the front end perceived with them, such as a camera frame or screenshot as a file part.
+   * Returns `true` when the request goes to the agent as a message and `false` when its words
+   * answered the open prompt.
    */
-  delegate(delegationId: string, request: string): boolean {
+  delegate(delegationId: string, request: MessageContent): boolean {
     const prompt = this.#held ? this.#open[0] : undefined;
     const option = prompt && spokenOption(request, prompt);
     if (prompt && option) {
@@ -214,9 +217,10 @@ export class LiveDelegate {
   }
 }
 
-function spokenOption(reply: string, prompt: OpenPrompt): InteractionOption | undefined {
+function spokenOption(reply: MessageContent, prompt: OpenPrompt): InteractionOption | undefined {
   const options = prompt.options;
   if (prompt.kind === "sign-in" || options === undefined || options.length === 0) return undefined;
+  if (typeof reply !== "string") return undefined;
   const words = reply.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
   const text = words.filter((word) => !FILLER.has(word)).join(" ");
   const answer = answerFromText(text, {
