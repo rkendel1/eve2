@@ -70,6 +70,7 @@ export type {
 export type {
   MessageContent,
   MessageFilePart,
+  MessageObservation,
   MessagePart,
   MessageTextPart,
 } from "#shared/message-content.js";

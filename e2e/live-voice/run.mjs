@@ -381,6 +381,10 @@ const scenarios = {
       checks: {
         approvalOpened: Boolean(opened),
         answeredByPerson: settledAnswer(all) === "accepted",
+        spokenWordsRecorded: Boolean(
+          outcomeOf(all, "response.submitted").find((data) => data.value?.optionId === "approve")
+            ?.value?.text,
+        ),
         exactlyOneInvoice:
           invoices.length === 1 &&
           invoices[0].customer.toLowerCase().includes("acme") &&
@@ -522,7 +526,16 @@ const scenarios = {
       checks: {
         pictureRecordedWithQuestion: Boolean(
           parts?.some(
-            (part) => part.kind === "text" && part.text.includes("an image the person chose"),
+            (part) => part.kind === "text" && part.text.includes("a file the person chose to show"),
+          ),
+        ),
+        pictureProvenanceRecorded: Boolean(
+          parts?.some(
+            (part) =>
+              part.kind === "file" &&
+              part.observation?.source === "file" &&
+              part.observation.id.length > 0 &&
+              !Number.isNaN(Date.parse(part.observation.capturedAt)),
           ),
         ),
         turnCompleted: settled?.data.outcome === "completed",

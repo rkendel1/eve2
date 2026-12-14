@@ -121,6 +121,14 @@ export const userPart = conforming<UserPart>()(
       filename: z.string().optional(),
       kind: z.literal("file"),
       mediaType: z.string(),
+      observation: z
+        .object({
+          capturedAt: z.string(),
+          correlationId: z.string().optional(),
+          id: z.string(),
+          source: z.string(),
+        })
+        .optional(),
       ref: z.string().optional(),
       size: count.optional(),
       unavailable: z.literal(true).optional(),

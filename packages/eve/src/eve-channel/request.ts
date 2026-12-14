@@ -5,6 +5,7 @@ import {
   MAX_MESSAGE_PARTS,
   type MessageContent,
   type MessageFilePart,
+  type MessageObservation,
   type MessageTextPart,
 } from "#shared/message-content.js";
 
@@ -556,6 +557,44 @@ function parseMessageField(value: unknown): MessageContent | undefined | Respons
   return parts;
 }
 
+const OBSERVATION_SOURCE = /^[a-z][a-z0-9-]{0,31}$/;
+const MAX_OBSERVATION_ID = 128;
+
+function parseObservation(raw: unknown): MessageObservation | undefined | Response {
+  if (raw === undefined) return undefined;
+  const invalid = (detail: string) =>
+    Response.json(
+      { error: `Invalid file part 'observation': ${detail}`, ok: false },
+      { status: 400 },
+    );
+  if (raw === null || typeof raw !== "object") return invalid("expected an object.");
+  const { capturedAt, correlationId, id, source } = raw as Record<string, unknown>;
+  if (typeof id !== "string" || id.length === 0 || id.length > MAX_OBSERVATION_ID)
+    return invalid(`'id' must be a string of 1 to ${MAX_OBSERVATION_ID} characters.`);
+  if (typeof source !== "string" || !OBSERVATION_SOURCE.test(source))
+    return invalid("'source' must be a lowercase name such as camera, screen, or file.");
+  if (
+    typeof capturedAt !== "string" ||
+    capturedAt.length > 40 ||
+    !Number.isFinite(Date.parse(capturedAt))
+  )
+    return invalid("'capturedAt' must be an ISO 8601 timestamp.");
+  if (
+    correlationId !== undefined &&
+    (typeof correlationId !== "string" ||
+      correlationId.length === 0 ||
+      correlationId.length > MAX_OBSERVATION_ID)
+  )
+    return invalid(`'correlationId' must be a string of 1 to ${MAX_OBSERVATION_ID} characters.`);
+  const observation: { -readonly [K in keyof MessageObservation]: MessageObservation[K] } = {
+    capturedAt: new Date(capturedAt).toISOString(),
+    id,
+    source,
+  };
+  if (correlationId !== undefined) observation.correlationId = correlationId;
+  return observation;
+}
+
 function parseMessagePart(raw: unknown): MessageTextPart | MessageFilePart | Response {
   if (raw === null || typeof raw !== "object") {
     return Response.json(
@@ -594,10 +633,17 @@ function parseMessagePart(raw: unknown): MessageTextPart | MessageFilePart | Res
         { status: 400 },
       );
     }
-    const filePart: MessageFilePart = { type: "file", mediaType: part.mediaType, data: part.data };
-    return typeof part.filename === "string" && part.filename.length > 0
-      ? { ...filePart, filename: part.filename }
-      : filePart;
+    const observation = parseObservation(part.observation);
+    if (observation instanceof Response) return observation;
+    const filePart: { -readonly [K in keyof MessageFilePart]: MessageFilePart[K] } = {
+      type: "file",
+      mediaType: part.mediaType,
+      data: part.data,
+    };
+    if (typeof part.filename === "string" && part.filename.length > 0)
+      filePart.filename = part.filename;
+    if (observation !== undefined) filePart.observation = observation;
+    return filePart;
   }
 
   return Response.json(
