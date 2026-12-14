@@ -1,5 +1,5 @@
 import { answerFromText } from "#channel/resolve-text.js";
-import type { SessionStreamEvent } from "#protocol/session-event.js";
+import type { SessionEvent } from "#protocol/session-event.js";
 import type {
   InteractionOption,
   InteractionRequest,
@@ -113,8 +113,8 @@ export class LiveDelegate {
     this.#drain();
   }
 
-  /** Forward every session stream event. */
-  observe(event: SessionStreamEvent): void {
+  /** Forward every session event, such as each stream event, in order. */
+  observe(event: SessionEvent): void {
     const id = this.#current;
     if (id === undefined || this.#disposed) return;
 
