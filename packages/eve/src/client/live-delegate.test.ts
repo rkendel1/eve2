@@ -248,6 +248,29 @@ describe("LiveDelegate", () => {
     expect(live.answers).toEqual([]);
   });
 
+  it("sends nothing to a turn parked on a prompt, so no message can answer it as typed text", async () => {
+    const live = harness();
+    live.delegate.delegate("d_1", "Remind me to call Bob.");
+    live.observe(modelStarted, opened(approval), paused);
+
+    live.delegate.delegate("d_2", "Approve the other one instead.");
+    live.delegate.delegate("d_3", "Approve.");
+    await flush();
+
+    expect(live.sent.map((entry) => entry.message)).toEqual(["Remind me to call Bob."]);
+    expect(live.answers).toEqual([[{ interactionId: "int_0", optionId: "approve" }]]);
+  });
+
+  it("observes plain session events as well as stream events", async () => {
+    const live = harness();
+    live.delegate.delegate("d_1", "Hello.");
+    live.delegate.observe(modelStarted);
+    live.delegate.observe(reply("Hi."));
+    await flush();
+
+    expect(live.relayed).toEqual([{ id: "d_1", kind: "answer", text: "Hi." }]);
+  });
+
   it("stops answering a prompt once eve settles it another way", async () => {
     const live = harness();
     live.delegate.delegate("d_1", "Remind me to call Bob.");
