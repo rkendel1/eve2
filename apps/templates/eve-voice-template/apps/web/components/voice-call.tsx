@@ -8,6 +8,7 @@ import {
 } from "@ai-sdk/openai";
 import { experimental_useRealtime as useRealtime } from "@ai-sdk/react";
 import type { Experimental_RealtimeServerEvent as RealtimeServerEvent } from "ai";
+import { LiveDelegate } from "eve/experimental/live";
 import { type EveMessage, useEveAgent } from "eve/react";
 import { LoaderCircleIcon, MicIcon, MicOffIcon, PhoneIcon, PhoneOffIcon } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
@@ -24,8 +25,8 @@ import {
   LIVE_MODEL,
   LIVE_WEBSOCKET_URL,
   MAX_CALL_SECONDS,
+  VOICE_CLIENT_CONTEXT,
 } from "@/lib/voice-config";
-import { VoiceDelegate } from "@/lib/voice-delegate";
 
 // The browser only uses the provider as the Live protocol codec. The single-use
 // client secret travels as a WebSocket subprotocol, so no API key ships here.
@@ -44,6 +45,9 @@ const sessionConfig = {
   },
 };
 
+// GPT-Live-1 rejects context appends over 500 tokens.
+const MAX_APPEND_CHARS = 1500;
+
 // Gives trailing transcript words a moment to arrive after a delegation starts.
 const TRANSCRIPT_SETTLE_MS = 300;
 
@@ -59,7 +63,7 @@ export function VoiceCall() {
   const [anchors, setAnchors] = useState<readonly number[]>([]);
   const turnsRef = useRef<Turn[]>([]);
   const delegatedTurnsRef = useRef(0);
-  const delegateRef = useRef<VoiceDelegate | null>(null);
+  const delegateRef = useRef<LiveDelegate | null>(null);
 
   const agent = useEveAgent({
     onError: (cause) => {
@@ -112,15 +116,19 @@ export function VoiceCall() {
     setTurns((turnsRef.current = []));
     setAnchors([]);
     delegatedTurnsRef.current = 0;
-    delegateRef.current = new VoiceDelegate({
-      agent: { cancel: agent.cancel, respond: agent.respond, send: agent.send },
-      appendContext: (delegationId, channel, content) =>
+    // eve decides what reaches the agent and which spoken replies answer its prompts.
+    // GPT-Live-1 hears progress on its silent `thinking` channel and speaks answers.
+    delegateRef.current = new LiveDelegate({
+      clientContext: VOICE_CLIENT_CONTEXT,
+      relay: (delegationId, kind, text) =>
         sendEvent({
-          content,
+          content:
+            text.length <= MAX_APPEND_CHARS ? text : `${text.slice(0, MAX_APPEND_CHARS - 1)}…`,
           delegationId,
-          providerOptions: { openai: { channel } },
+          providerOptions: { openai: { channel: kind === "answer" ? "commentary" : "thinking" } },
           type: "context-append",
         }),
+      session: agent,
     });
 
     const response = await fetch("/api/live/client-secret", { method: "POST" }).catch(() => null);
