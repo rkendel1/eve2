@@ -124,7 +124,30 @@ async function liveCall(name: string) {
     await follow;
     await server.stop();
   };
-  return { answered, close, delegate, events, relayed, reminders, server };
+  const ofType = <T extends SessionStreamEvent["type"]>(type: T) =>
+    events.filter(
+      (event): event is Extract<SessionStreamEvent, { type: T }> => event.type === type,
+    );
+  const answeredBy = (type: "response.submitted") => {
+    const submitted = ofType(type)[0];
+    const admitted = ofType("delivery.admitted").find(
+      (event) => event.data.deliveryId === submitted?.data.deliveryId,
+    );
+    return { admitted, submitted };
+  };
+  return {
+    answered,
+    answeredBy,
+    client,
+    close,
+    delegate,
+    events,
+    ofType,
+    relayed,
+    reminders,
+    server,
+    session,
+  };
 }
 
 describe("a live front end delegating to an eve session", () => {
@@ -143,6 +166,13 @@ describe("a live front end delegating to an eve session", () => {
         call.events.find((event) => event.type === "interaction.settled")?.data,
         call.server.stderr(),
       ).toMatchObject({ outcome: "accepted" });
+      const { admitted, submitted } = call.answeredBy("response.submitted");
+      expect(submitted?.data.value).toEqual({ optionId: "approve", text: "Approve it, please." });
+      expect(admitted?.data).toMatchObject({
+        principal: { id: "alice", issuer: "live", type: "user" },
+        source: { channel: "channel:eve" },
+      });
+      expect(Date.parse(submitted!.meta.at)).not.toBeNaN();
       expect(call.relayed.filter((entry) => entry.kind === "progress")).not.toEqual([]);
     } finally {
       await call.close();
@@ -181,6 +211,7 @@ describe("a live front end delegating to an eve session", () => {
         {
           capturedAt: Date.UTC(2026, 11, 14, 20, 40),
           data: frame,
+          id: "obs_sign",
           mediaType: "image/png",
           source: "camera",
         },
@@ -195,12 +226,27 @@ describe("a live front end delegating to an eve session", () => {
           ),
           kind: "text",
         },
-        { mediaType: "image/png", kind: "file" },
+        {
+          kind: "file",
+          mediaType: "image/png",
+          observation: {
+            capturedAt: "2026-12-14T20:40:00.000Z",
+            correlationId: "d_1",
+            id: "obs_sign",
+            source: "camera",
+          },
+        },
       ]);
 
       expect(
         call.delegate.delegate("d_2", "Approve", [
-          { capturedAt: Date.now(), data: frame, mediaType: "image/png", source: "screen" },
+          {
+            capturedAt: Date.now(),
+            data: frame,
+            id: "obs_screen",
+            mediaType: "image/png",
+            source: "screen",
+          },
         ]),
       ).toBe(true);
       await call.delegate.dispose();
@@ -215,6 +261,33 @@ describe("a live front end delegating to an eve session", () => {
         .toBe("cancelled");
       expect(call.events.some((event) => event.type === "response.submitted")).toBe(false);
       expect(call.reminders()).toBe(0);
+    } finally {
+      await call.close();
+    }
+  }, 180_000);
+
+  it("keeps another person out of the session, and records a click as an option with no words", async () => {
+    const call = await liveCall("clicked");
+    try {
+      call.delegate.delegate("d_1", "Alice asks you to remind her to call Bob.");
+      await call.answered("The user can say");
+      const opened = call.events.find((event) => event.type === "interaction.opened");
+      const interactionId = opened!.data.interactionId;
+
+      const bob = new Client({ baseUrl: call.server.url, auth: { bearer: "bob" } });
+      await expect(
+        bob.sessions.attach(call.session.id).respond([{ interactionId, optionId: "approve" }]),
+      ).rejects.toThrow("The session is no longer active.");
+      expect(call.reminders()).toBe(0);
+
+      await call.session.respond([{ interactionId, optionId: "approve" }]);
+      await expect.poll(() => call.reminders(), { timeout: 60_000 }).toBe(1);
+      const { admitted, submitted } = call.answeredBy("response.submitted");
+      expect(submitted?.data.value).toEqual({ optionId: "approve" });
+      expect(admitted?.data.principal).toEqual({ id: "alice", issuer: "live", type: "user" });
+      expect(
+        call.ofType("delivery.admitted").map((event) => event.data.principal?.id),
+      ).not.toContain("bob");
     } finally {
       await call.close();
     }

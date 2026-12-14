@@ -53,6 +53,7 @@
   "HealthResult",
   "MessageContent",
   "MessageFilePart",
+  "MessageObservation",
   "MessagePart",
   "MessageTextPart",
   "PrepareSend",

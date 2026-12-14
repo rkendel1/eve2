@@ -140,3 +140,39 @@ describe("parseCreateBody", () => {
     });
   });
 });
+
+describe("file part observations", () => {
+  const file = { type: "file", mediaType: "image/jpeg", data: "data:image/jpeg;base64,/9j/" };
+
+  it("keeps an observation's provenance with its capture time normalized", () => {
+    const observation = {
+      capturedAt: "2026-12-14T15:40:00-05:00",
+      correlationId: "d_1",
+      id: "obs_1",
+      source: "camera",
+    };
+    expect(parseSessionMessageBody({ message: [{ ...file, observation }] })).toMatchObject({
+      message: [
+        { ...file, observation: { ...observation, capturedAt: "2026-12-14T20:40:00.000Z" } },
+      ],
+    });
+  });
+
+  it.each([
+    ["a string", "camera"],
+    ["no id", { capturedAt: "2026-12-14T20:40:00Z", source: "camera" }],
+    ["an uppercase source", { capturedAt: "2026-12-14T20:40:00Z", id: "obs_1", source: "Camera" }],
+    ["an unreadable time", { capturedAt: "yesterday", id: "obs_1", source: "camera" }],
+    [
+      "an empty correlation id",
+      { capturedAt: "2026-12-14T20:40:00Z", correlationId: "", id: "obs_1", source: "camera" },
+    ],
+  ])("rejects an observation with %s", async (_, observation) => {
+    const result = parseSessionMessageBody({ message: [{ ...file, observation }] });
+    expect(result).toBeInstanceOf(Response);
+    expect((result as Response).status).toBe(400);
+    await expect((result as Response).json()).resolves.toMatchObject({
+      error: expect.stringContaining("Invalid file part 'observation'"),
+    });
+  });
+});
