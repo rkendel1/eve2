@@ -11,6 +11,7 @@ import type { InteractionRequest } from "#protocol/session-events/families/inter
 import type { Answer } from "#protocol/session-events/families/response.js";
 import { stampTestEvent } from "#internal/testing/events.js";
 import type { UseEveAgentReturn } from "#react/use-eve-agent.js";
+import type { MessagePart } from "#shared/message-content.js";
 
 const turnId = "turn_0";
 const runId = "run_0";
@@ -68,13 +69,16 @@ function settled(outcome: "completed" | "failed" | "cancelled"): SessionEvent {
   return { data: { outcome, turnId }, scope: { turnId }, type: "turn.settled" };
 }
 
-function harness(options: { readonly failSend?: boolean } = {}) {
+function harness(
+  options: { readonly failSend?: boolean; readonly microphoneConsentId?: string } = {},
+) {
   const sent: { message: unknown; clientContext: unknown }[] = [];
   const answers: (readonly Answer[])[] = [];
   const relayed: { id: string; kind: LiveRelayKind; text: string }[] = [];
   let cancels = 0;
   const delegate = new LiveDelegate({
     clientContext: "Reply in one short spoken sentence.",
+    microphoneConsentId: options.microphoneConsentId,
     relay: async (id, kind, text) => {
       relayed.push({ id, kind, text });
     },
@@ -464,6 +468,48 @@ describe("LiveDelegate", () => {
       live.delegate.delegate("d_1", "Look.", [{ ...frame, capturedAt: Number.NaN }]),
     ).toThrow("LiveObservation obs_1 has no valid capturedAt time.");
     expect(live.sent).toEqual([]);
+  });
+
+  it("records the words as a microphone observation under the person's consent, and each capture's consent", async () => {
+    const live = harness({ microphoneConsentId: "g-mic" });
+    live.delegate.delegate("d_1", "What does this say?", [
+      {
+        capturedAt: 0,
+        consentId: "g-camera",
+        data: "data:image/png;base64,",
+        id: "obs_1",
+        mediaType: "image/png",
+        source: "camera",
+      },
+    ]);
+    const [words, , frame] = live.sent[0]!.message as MessagePart[];
+    expect(words).toMatchObject({
+      observation: {
+        consentId: "g-mic",
+        correlationId: "d_1",
+        id: "d_1:words",
+        source: "microphone",
+      },
+      text: "What does this say?",
+      type: "text",
+    });
+    expect(
+      Date.parse((words as { observation: { capturedAt: string } }).observation.capturedAt),
+    ).not.toBeNaN();
+    expect(frame).toMatchObject({
+      observation: { consentId: "g-camera", id: "obs_1", source: "camera" },
+    });
+  });
+
+  it("still answers a prompt from the person's words when the microphone has consent", async () => {
+    const live = harness({ microphoneConsentId: "g-mic" });
+    live.delegate.delegate("d_1", "Remind me to call Bob.");
+    live.observe(modelStarted, opened(approval), paused);
+    expect(live.delegate.delegate("d_2", "Approve.")).toBe(false);
+    await flush();
+    expect(live.answers).toEqual([
+      [{ interactionId: "int_0", optionId: "approve", text: "Approve." }],
+    ]);
   });
 
   it("refuses more observations than one message can carry", () => {

@@ -12,6 +12,8 @@
   "EveMessageResultOrPromise",
   "EveVercelOidcOptions",
   "ForwardedAssertion",
+  "ObservationAccessPolicy",
+  "ObservationAccessRequest",
   "SessionAccessPolicy",
   "SessionAccessRequest",
   "SessionOperation",

@@ -114,21 +114,22 @@ export const valueReference = conforming<ValueReference>()(
   }),
 );
 
+const observation = z.object({
+  capturedAt: z.string(),
+  consentId: z.string().optional(),
+  correlationId: z.string().optional(),
+  id: z.string(),
+  source: z.string(),
+});
+
 export const userPart = conforming<UserPart>()(
   z.union([
-    z.object({ kind: z.literal("text"), text: z.string() }),
+    z.object({ kind: z.literal("text"), observation: observation.optional(), text: z.string() }),
     z.object({
       filename: z.string().optional(),
       kind: z.literal("file"),
       mediaType: z.string(),
-      observation: z
-        .object({
-          capturedAt: z.string(),
-          correlationId: z.string().optional(),
-          id: z.string(),
-          source: z.string(),
-        })
-        .optional(),
+      observation: observation.optional(),
       ref: z.string().optional(),
       size: count.optional(),
       unavailable: z.literal(true).optional(),

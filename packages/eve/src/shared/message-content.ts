@@ -8,6 +8,8 @@ export const MAX_MESSAGE_PARTS = 64;
 export interface MessageTextPart {
   readonly type: "text";
   readonly text: string;
+  /** Set when a front end heard the words (source `microphone`) rather than the person typing them. */
+  readonly observation?: MessageObservation;
 }
 
 /**

@@ -1,5 +1,5 @@
 import type { ChannelCors } from "#channel/cors.js";
-import type { MessageContent } from "#shared/message-content.js";
+import type { MessageContent, MessageObservation } from "#shared/message-content.js";
 
 import type { SessionAuthContext, TurnPolicy } from "#channel/types.js";
 import type { TrustedForwarders } from "#channel/forwarded-principal.js";
@@ -130,6 +130,25 @@ export interface SessionAccessRequest {
 /** Decides whether a caller may perform an operation on a session; return `true` to allow it. */
 export type SessionAccessPolicy = (request: SessionAccessRequest) => boolean | Promise<boolean>;
 
+/** The request {@link EveChannelConfig.observationAccess} decides: a message carrying observations. */
+export interface ObservationAccessRequest {
+  /** The authenticated caller of this request: the person whose consent must cover every observation. */
+  readonly caller: SessionAuthContext;
+  /** The session the observations would join. */
+  readonly sessionId: string;
+  /** Every observation in the message, each with the consent it claims to be captured under. */
+  readonly observations: readonly MessageObservation[];
+}
+
+/**
+ * Decides whether a message's observations may join the session; return `true` to accept them all.
+ * Ask the authority that owns the person's consent, such as AuthBoundry, on every call: eve keeps no
+ * consent state, so a revoked grant is refused from the next message on.
+ */
+export type ObservationAccessPolicy = (
+  request: ObservationAccessRequest,
+) => boolean | Promise<boolean>;
+
 /**
  * Configuration for {@link eveChannel}. Only {@link auth} is required;
  * `uploadPolicy`, `onMessage`, and `events` refine the default HTTP behavior.
@@ -194,6 +213,13 @@ export interface EveChannelConfig {
    * asked about a session that doesn't exist, which every caller sees as unknown.
    */
   readonly sessionAccess?: SessionAccessPolicy;
+  /**
+   * Who may add observations (message parts that carry an `observation`: words a front end heard,
+   * camera frames, screen captures, chosen files) to a session. Without a policy every such message is
+   * refused with 403 `observations_not_authorized`. A policy that throws refuses it with 503. A
+   * message that creates a session carries no observations: send them once the session exists.
+   */
+  readonly observationAccess?: ObservationAccessPolicy;
   /**
    * Attachment policy for inbound file parts. Omit for the framework default (25 MB cap, all media
    * types); `"disabled"` rejects every attachment; a partial config is merged onto the default. Violations in the

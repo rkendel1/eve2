@@ -13,7 +13,11 @@ export function userPartsOf(message: MessageContent): readonly UserPart[] {
   const parts: UserPart[] = [];
   for (const part of message) {
     if (part.type === "text") {
-      parts.push({ kind: "text", text: part.text });
+      parts.push(
+        part.observation === undefined
+          ? { kind: "text", text: part.text }
+          : { kind: "text", observation: part.observation, text: part.text },
+      );
       continue;
     }
     const file = filePart(part.data, part.mediaType, part.filename);

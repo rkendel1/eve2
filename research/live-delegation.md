@@ -63,6 +63,14 @@ front end ──delegate(id, words)──▶ LiveDelegate ──send / respond /
   `respond()` with the words heard as its `text`, so eve's responder check applies as for a
   click, and `response.submitted` shows a spoken answer (option and words) apart from a click
   (option only).
+- **Observations need the person's consent.** The eve channel refuses every message part that
+  carries an `observation` unless `observationAccess` allows it: no policy is 403
+  `observations_not_authorized`, a policy that throws is 503, and a message that creates a session
+  carries none. The policy gets the authenticated caller, the session id and each observation with
+  the `consentId` it claims, and asks the consent authority on every message. With
+  `microphoneConsentId`, `LiveDelegate` sends the words heard as a text part with a `microphone`
+  observation, so speech is checked like a frame; every observation carries its `consentId`, and
+  `delivery.consumed` records it.
 - **Ending the call cancels the turn.** `dispose()` drops queued requests and cancels the running
   turn; nothing is relayed afterwards, and later delegations, spoken answers included, are ignored.
 
@@ -71,19 +79,37 @@ front end ──delegate(id, words)──▶ LiveDelegate ──send / respond /
 One session holds every modality. Each concept a multimodal turn needs already has an owner;
 the gaps are listed with them.
 
-| Concept                 | Where it lives                                                                                                                                  | Gap                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Actor                   | User parts come from an authenticated delivery (`delivery.admitted.principal`); model output is `content.completed`; agent actions are `call.*` | None                                                                  |
-| Modality and provenance | `observation` on the recorded file part (`source`, `capturedAt`, `correlationId`); spoken answers keep their words in `response.submitted`      | Client-asserted: it proves neither who captured a frame nor who spoke |
-| Intent                  | Words are the request; observations are labelled evidence                                                                                       | Enforced only by the label the model reads                            |
-| Temporal context        | `capturedAt` per observation; `correlationId` links it to the delegation; facts carry `meta.at`                                                 | Stale frames are bounded only by the front end                        |
-| Authority               | Only `respond()` from an authorized responder answers a prompt (`checkResponders`); observations and model output never reach it                | None in eve; consent and revocation belong to AuthBoundry             |
-| Trust                   | Words: the authenticated person, transcribed by the front end. Observations: untrusted environment. Model output: never a user part             | Transcription errors and echoed speech count as the person's words    |
+| Concept                 | Where it lives                                                                                                                                   | Gap                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| Actor                   | User parts come from an authenticated delivery (`delivery.admitted.principal`); model output is `content.completed`; agent actions are `call.*`  | None                                                                                     |
+| Modality and provenance | `observation` on the recorded file part (`source`, `capturedAt`, `correlationId`); spoken answers keep their words in `response.submitted`       | Client-asserted: it proves neither who captured a frame nor who spoke                    |
+| Intent                  | Words are the request; observations are labelled evidence                                                                                        | Enforced only by the label the model reads                                               |
+| Temporal context        | `capturedAt` per observation; `correlationId` links it to the delegation; facts carry `meta.at`                                                  | Stale frames are bounded only by the front end                                           |
+| Authority               | Only `respond()` from an authorized responder answers a prompt (`checkResponders`); observations and model output never reach it                 | None                                                                                     |
+| Consent                 | AuthBoundry capture grants (`capture.<source>`, one person, one session, a purpose, at most 24 hours); `observationAccess` asks on every message | Device identity is not modelled; an answer by voice is a `respond()`, not an observation |
+| Trust                   | Words: the authenticated person, transcribed by the front end. Observations: untrusted environment. Model output: never a user part              | Transcription errors and echoed speech count as the person's words                       |
 
 An image that reads "approve" is an observation: it reaches the model as evidence and can never
 call `respond()`. A voice model's speech is not a user part, so it can't answer either. Pointing a
 camera at something grants nothing: tools still need their approvals, and AppPort and AuthBoundry
 still authorize each invocation.
+
+## Consent and revocation
+
+```
+person ──grant / revoke──▶ AuthBoundry ◀──check(capture.<source>, person, session, grant)── eve channel
+                               │                                                              ▲
+                               └──watch: revoked or expired──▶ front end: stop tracks, ──────┘ next message
+                                                                dispose(), no reconnect          refused (403)
+```
+
+AuthBoundry owns the grant, its purpose and expiry, revocation, and the evidence of every
+decision. eve keeps no consent state: it asks on every message that carries observations, so a
+revocation refuses the next message after it completes, and a message admitted before it stays in
+history. Stopping capture is the front end's job: it watches the grant, stops its tracks, calls
+`dispose()` (which drops queued requests), and asks the person again before it reconnects. Audio
+the provider has already received is outside eve and AuthBoundry; a short-lived client secret bounds
+it. When the authority cannot answer, eve refuses (503).
 
 ## Boundaries
 

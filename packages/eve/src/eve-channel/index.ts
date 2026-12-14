@@ -7,6 +7,10 @@ import type { SessionAuthContext, SessionParent, SessionTraceSeed } from "#chann
 import { internalSession, type Session } from "#channel/session.js";
 import { resolveForwardedPrincipal } from "#channel/forwarded-principal.js";
 import { canAccessSession, sessionAccessDenial } from "#eve-channel/session-access.js";
+import {
+  observationAccessDenial,
+  observationsOnCreateResponse,
+} from "#eve-channel/observation-access.js";
 import { handleConnectionCallbackRequest } from "#execution/connections/callback-route.js";
 import { handleSessionCallbackRequest } from "#subagents/callback-route.js";
 import {
@@ -269,6 +273,8 @@ export function eveChannel(input: EveChannelConfig): EveChannel {
 
         const policyRejection = checkUploadPolicy(body, uploadPolicy);
         if (policyRejection !== null) return policyRejection;
+        const observationsOnCreate = observationsOnCreateResponse(body.message);
+        if (observationsOnCreate !== undefined) return observationsOnCreate;
 
         if (body.operationId !== undefined && forwarded.auth.principalType === "anonymous") {
           return Response.json(
@@ -495,6 +501,13 @@ export function eveChannel(input: EveChannelConfig): EveChannel {
 
         const policyRejection = checkUploadPolicy(body, uploadPolicy);
         if (policyRejection !== null) return policyRejection;
+        const observationDenial = await observationAccessDenial({
+          caller: forwarded.auth ?? sessionAuthFromResult(authResult),
+          message: body.message,
+          policy: input.observationAccess,
+          sessionId,
+        });
+        if (observationDenial !== undefined) return observationDenial;
 
         let clientContext = resolveTurnClientContext(undefined, body.context);
         let context: readonly string[] | undefined;
