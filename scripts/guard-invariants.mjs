@@ -1029,6 +1029,7 @@ const BROWSER_ENTRIES = [
   "packages/eve/src/vue/index.ts",
   "packages/eve/src/svelte/index.ts",
   "packages/eve/src/public/events/index.ts",
+  "packages/eve/src/public/experimental/live/index.ts",
   "packages/eve/src/internal/legacy-events.ts",
 ];
 const NODE_BUILTINS = new Set(require("node:module").builtinModules);

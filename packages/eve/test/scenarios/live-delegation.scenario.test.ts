@@ -1,0 +1,172 @@
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { Client } from "../../src/client/client.js";
+import { LiveDelegate, type LiveRelayKind } from "../../src/client/live-delegate.js";
+import type { SessionStreamEvent } from "../../src/protocol/session-event.js";
+import { buildApplication } from "../../src/internal/nitro/host.js";
+import { materializeScenarioApp } from "../../src/internal/testing/scenario-app.js";
+import { startPackagedEveStart, withoutVercelEnv } from "./eve-start-harness.js";
+
+const ALICE = { bearer: "alice" };
+const SPOKEN = "This request was spoken during a live call.";
+
+let app: Awaited<ReturnType<typeof materializeScenarioApp>>;
+let root: string;
+
+beforeAll(async () => {
+  vi.stubEnv("EVE_MOCK_AUTHORED_MODELS", "");
+  vi.stubEnv("NODE_ENV", "production");
+  root = await mkdtemp(join(tmpdir(), "eve-live-delegation-"));
+  try {
+    app = await materializeScenarioApp({
+      name: "live-delegation",
+      installDependencies: true,
+      files: {
+        "agent/agent.ts": `import { defineAgent } from "eve";
+import { mockModel } from "eve/evals";
+export default defineAgent({
+  model: mockModel(async (request) => {
+    const spoken = request.messages.some((message) => message.text?.includes(${JSON.stringify(SPOKEN)}));
+    if (!(request.lastUserMessage ?? "").includes("remind")) return "Heard you.";
+    if (request.toolResults.length === 0)
+      return { toolCalls: [{ name: "create_reminder", input: { text: "Call Bob" } }] };
+    return spoken ? "Your reminder to call Bob is set." : "Reminder set without the call's context.";
+  }),
+  modelContextWindowTokens: 32_000,
+});`,
+        "agent/tools/create_reminder.ts": `import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { defineTool } from "eve/tools";
+import { always } from "eve/tools/approval";
+export default defineTool({
+  approval: always(),
+  description: "Create a reminder. The person approves each one.",
+  inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+  async execute({ text }: { text: string }) {
+    const file = join(process.env.LIVE_SCRATCH!, "reminders");
+    let count = 0;
+    try { count = Number(readFileSync(file, "utf8")); } catch {}
+    writeFileSync(file, String(count + 1));
+    return { created: text };
+  },
+});`,
+        "agent/instructions.md": "Create reminders when asked.\n",
+        "agent/channels/eve.ts": `import { extractBearerToken } from "eve/channels/auth";
+import { eveChannel } from "eve/channels/eve";
+export default eveChannel({
+  auth: [
+    (request) => {
+      const person = extractBearerToken(request.headers.get("authorization"));
+      if (!person) return null;
+      return { attributes: {}, authenticator: "live", issuer: "live", principalId: person, principalType: "user" };
+    },
+  ],
+});`,
+      },
+    });
+    await buildApplication(app.appRoot, { skipSandboxPrewarm: true });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 300_000);
+
+afterAll(async () => {
+  await app?.cleanup();
+  await rm(root, { force: true, recursive: true });
+});
+
+async function liveCall(name: string) {
+  const scratch = join(root, name);
+  const server = await startPackagedEveStart(app.appRoot, {
+    env: withoutVercelEnv({ LIVE_SCRATCH: scratch }),
+  });
+  await import("node:fs/promises").then((fs) => fs.mkdir(scratch, { recursive: true }));
+  const client = new Client({ baseUrl: server.url, auth: ALICE });
+  const { session } = await client.sessions.create();
+  const relayed: { id: string; kind: LiveRelayKind; text: string }[] = [];
+  const events: SessionStreamEvent[] = [];
+  const delegate = new LiveDelegate({
+    clientContext: SPOKEN,
+    relay: async (id, kind, text) => {
+      relayed.push({ id, kind, text });
+    },
+    session,
+  });
+  const following = new AbortController();
+  const follow = (async () => {
+    const reader = client.sessions.attach(session.id, { streamIndex: 0 });
+    for await (const event of reader.stream({ signal: following.signal })) {
+      events.push(event);
+      delegate.observe(event);
+      if (event.type === "turn.settled") delegate.settled();
+    }
+  })().catch(() => {});
+  const reminders = () => {
+    const file = join(scratch, "reminders");
+    return existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+  };
+  const answered = (text: string) =>
+    expect
+      .poll(() => relayed.some((entry) => entry.kind === "answer" && entry.text.includes(text)), {
+        timeout: 60_000,
+      })
+      .toBe(true);
+  const close = async () => {
+    following.abort();
+    await follow;
+    await server.stop();
+  };
+  return { answered, close, delegate, events, relayed, reminders, server };
+}
+
+describe("a live front end delegating to an eve session", () => {
+  it("runs an approval-gated tool only after the person approves it by voice", async () => {
+    const call = await liveCall("approved");
+    try {
+      expect(call.delegate.delegate("d_1", "Alice asks you to remind her to call Bob.")).toBe(true);
+      await call.answered("The user can say");
+      expect(call.reminders()).toBe(0);
+
+      expect(call.delegate.delegate("d_2", "Approve it, please.")).toBe(false);
+      await call.answered("Your reminder to call Bob is set.");
+
+      expect(call.reminders()).toBe(1);
+      expect(
+        call.events.find((event) => event.type === "interaction.settled")?.data,
+        call.server.stderr(),
+      ).toMatchObject({ outcome: "accepted" });
+      expect(call.relayed.filter((entry) => entry.kind === "progress")).not.toEqual([]);
+    } finally {
+      await call.close();
+    }
+  }, 180_000);
+
+  it("never treats words that name no option as an answer, and hanging up cancels the turn", async () => {
+    const call = await liveCall("refused");
+    try {
+      call.delegate.delegate("d_1", "Alice asks you to remind her to call Bob.");
+      await call.answered("The user can say");
+
+      expect(call.delegate.delegate("d_2", "Don't approve that.")).toBe(true);
+      await call.answered("once the user finishes the step on screen");
+      expect(call.events.some((event) => event.type === "response.submitted")).toBe(false);
+
+      await call.delegate.dispose();
+      await expect
+        .poll(
+          () =>
+            call.events.find((event) => event.type === "turn.settled")?.data.outcome ?? "running",
+          { timeout: 60_000 },
+        )
+        .toBe("cancelled");
+      expect(call.reminders()).toBe(0);
+    } finally {
+      await call.close();
+    }
+  }, 180_000);
+});
