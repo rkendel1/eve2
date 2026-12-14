@@ -5,6 +5,7 @@ minimumReleaseAgeExclude:
   - "@ai-sdk/*"
   - ai
   - eve
+  - "@appport/eve@2.1.0"
 
 allowBuilds:
   esbuild: true
