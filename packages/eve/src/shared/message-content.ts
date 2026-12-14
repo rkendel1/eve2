@@ -1,3 +1,7 @@
+import type { MessageObservation } from "#protocol/session-events/envelope.js";
+
+export type { MessageObservation };
+
 export const MAX_MESSAGE_PARTS = 64;
 
 /** Text a person sends. */
@@ -17,6 +21,8 @@ export interface MessageFilePart<
   readonly mediaType: string;
   readonly filename?: string;
   readonly data: TData;
+  /** Set when a front end observed the file rather than the person sending it as a message. */
+  readonly observation?: MessageObservation;
 }
 
 /** One part of a message a person sends: a {@link MessageTextPart} or a {@link MessageFilePart}. */

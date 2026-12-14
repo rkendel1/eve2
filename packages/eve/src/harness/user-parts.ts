@@ -12,16 +12,19 @@ export function userPartsOf(message: MessageContent): readonly UserPart[] {
   if (typeof message === "string") return [{ kind: "text", text: message }];
   const parts: UserPart[] = [];
   for (const part of message) {
-    parts.push(
-      part.type === "text"
-        ? { kind: "text", text: part.text }
-        : filePart(part.data, part.mediaType, part.filename),
-    );
+    if (part.type === "text") {
+      parts.push({ kind: "text", text: part.text });
+      continue;
+    }
+    const file = filePart(part.data, part.mediaType, part.filename);
+    parts.push(part.observation === undefined ? file : { ...file, observation: part.observation });
   }
   return parts;
 }
 
-function filePart(data: unknown, mediaType: string, filename: string | undefined): UserPart {
+type UserFilePart = Extract<UserPart, { kind: "file" }>;
+
+function filePart(data: unknown, mediaType: string, filename: string | undefined): UserFilePart {
   if (isSandboxRefUrl(data)) {
     const ref = decodeSandboxRef(data);
     return file({
@@ -51,13 +54,8 @@ function file(input: {
   readonly mediaType: string;
   readonly size?: number;
   readonly url?: string;
-}): UserPart {
-  const part: {
-    -readonly [K in keyof Extract<UserPart, { kind: "file" }>]: Extract<
-      UserPart,
-      { kind: "file" }
-    >[K];
-  } = {
+}): UserFilePart {
+  const part: { -readonly [K in keyof UserFilePart]: UserFilePart[K] } = {
     kind: "file",
     mediaType: input.mediaType,
   };

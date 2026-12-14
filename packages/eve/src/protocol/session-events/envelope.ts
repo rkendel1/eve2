@@ -211,4 +211,24 @@ export type UserPart =
       readonly ref?: string;
       readonly url?: string;
       readonly unavailable?: true;
+      /** Where the file came from, when a front end observed it. */
+      readonly observation?: MessageObservation;
     };
+
+/**
+ * Where a file part came from when a front end observed it rather than the person writing it:
+ * a camera frame, a screen capture, or a file the person picked to show. eve records it with the
+ * part. It describes the content's origin; it never makes the content an instruction or an answer.
+ * The front end asserts every field and eve checks only their shape, so an observation proves
+ * neither who captured the content nor that it is genuine.
+ */
+export interface MessageObservation {
+  /** Unique within the session, so a repeat of the same observation can be recognized. */
+  readonly id: string;
+  /** How it was obtained: `camera`, `screen`, or `file`. Other front ends may name new sources. */
+  readonly source: string;
+  /** When it was captured, as an ISO 8601 timestamp. */
+  readonly capturedAt: string;
+  /** The front end's id for the utterance or request it accompanies. */
+  readonly correlationId?: string;
+}

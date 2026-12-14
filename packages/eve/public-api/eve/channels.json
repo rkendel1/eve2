@@ -52,6 +52,7 @@
   "InvokeToolResult",
   "MessageContent",
   "MessageFilePart",
+  "MessageObservation",
   "MessagePart",
   "MessageTextPart",
   "OPTIONS",
