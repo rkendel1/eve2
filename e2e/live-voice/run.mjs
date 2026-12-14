@@ -61,6 +61,36 @@ else {
     blocked(
       `ai-gateway.vercel.sh answered HTTP ${probe.status}; a network proxy may be refusing the host.`,
     );
+  const read = (file, pattern) =>
+    readFileSync(join(args.template, file), "utf8").match(pattern)?.[1];
+  const liveModel = read("apps/web/lib/voice-config.ts", /LIVE_MODEL = "([^"]+)"/);
+  const agentModel = read("agent/agent.ts", /model: "([^"]+)"/);
+  const gateway = (path, body) =>
+    fetch(`https://ai-gateway.vercel.sh/v1/${path}`, {
+      body: JSON.stringify(body),
+      headers: {
+        authorization: `Bearer ${process.env.AI_GATEWAY_API_KEY.trim()}`,
+        "content-type": "application/json",
+      },
+      method: "POST",
+      signal: AbortSignal.timeout(30_000),
+    });
+  const refusal = async (response) => {
+    const body = await response.json().catch(() => ({}));
+    const message = String(body.error?.message ?? "").replace(/https?:\/\/\S+/g, "<url>");
+    return `HTTP ${response.status}${body.error?.type ? ` ${body.error.type}` : ""}: ${message}`;
+  };
+  const secret = await gateway("realtime/client-secrets", { model: liveModel, routeKind: "live" });
+  if (!secret.ok)
+    blocked(`AI Gateway would not mint a ${liveModel} call token (${await refusal(secret)})`);
+  const completion = await gateway("chat/completions", {
+    max_tokens: 1,
+    messages: [{ content: "Reply with one word.", role: "user" }],
+    model: agentModel,
+  });
+  if (!completion.ok)
+    blocked(`AI Gateway refused the agent model ${agentModel} (${await refusal(completion)})`);
+  console.log(`Preflight: ${liveModel} call token and ${agentModel} call both accepted.`);
 }
 
 const PASSWORD = "live-voice-acceptance-password";

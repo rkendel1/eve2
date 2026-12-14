@@ -12,8 +12,14 @@ audio frames, or credentials.
 
 ## Running
 
-CI: dispatch **Live Voice Acceptance** (`.github/workflows/live-voice-acceptance.yml`). It uses the
-repository's `AI_GATEWAY_API_KEY` secret and uploads the evidence as an artifact.
+CI: add the `run-live-voice-acceptance` label to a same-repository PR, or dispatch **Live Voice
+Acceptance** (`.github/workflows/live-voice-acceptance.yml`) once it is on the default branch. It
+installs the template from its own lockfile, so it tests the released `@appport/eve`, uses the
+repository's `AI_GATEWAY_API_KEY` secret, and uploads the evidence as an artifact.
+
+Before any scenario, a preflight mints a call token for the template's voice model and makes a
+one-token call to the agent's model. If the account can't pay for either (for example, a Token Pass
+that doesn't cover these models), the run stops as blocked and quotes the gateway's refusal.
 
 Locally, with the template installed (`pnpm install` in a copy of `apps/templates/eve-voice-template`),
 `espeak-ng` on the PATH, and Node 24 or later:
@@ -24,7 +30,8 @@ AI_GATEWAY_API_KEY=… node e2e/live-voice/run.mjs --template <template copy> --
 
 `--setup-only` needs no key or provider: it builds and boots the template, signs in, checks the
 microphone substitution, and presses "Start call", which reaches the client-secret route. Set
-`CHROMIUM_PATH` when Playwright's own browser build is not installed.
+`CHROMIUM_PATH` when Playwright's own browser build is not installed, and `NODE_USE_ENV_PROXY=1`
+when outbound traffic must go through an `HTTPS_PROXY` (Node's `fetch` ignores it otherwise).
 
 Exit codes: `0` all checks passed, `1` a check failed, `2` the environment can't run it (the
 message names the blocker: a missing key, or `ai-gateway.vercel.sh` unreachable or refused).

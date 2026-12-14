@@ -3,15 +3,21 @@ name: Live Voice Acceptance
 # Runs e2e/live-voice against real providers: the voice template's GPT-Live-1
 # call through AI Gateway, LiveDelegate, and a real eve agent model, driven by
 # a headless browser with a synthetic microphone. Every run is billed, so it
-# runs only on dispatch. Evidence (JSONL plus a p50/p95 summary) is uploaded
+# runs only when asked. Evidence (JSONL plus a p50/p95 summary) is uploaded
 # as an artifact; it records event types and timings, never audio or secrets.
+#
+# Start it by adding the `run-live-voice-acceptance` label to a same-repository
+# PR (remove and re-add it to run again), or dispatch it from the Actions tab
+# once this file is on the default branch. Labeled runs use the defaults below.
 on:
+  pull_request:
+    types: [labeled]
   workflow_dispatch:
     inputs:
       eve:
-        description: '"branch" packs eve from this branch; otherwise an npm spec such as npm:@appport/eve@2.1.0'
+        description: published installs the template lockfile (the released package); branch packs eve from this branch
         type: string
-        default: branch
+        default: published
       scenarios:
         description: Comma-separated scenarios, or "all"
         type: string
@@ -21,8 +27,9 @@ on:
         type: string
         default: "3"
       price-per-minute:
-        description: GPT-Live-1 USD per call minute, for the cost estimate (blank to skip)
+        description: GPT-Live-1 USD per call minute, for the cost estimate
         type: string
+        default: "0.05"
 
 concurrency:
   group: live-voice-acceptance-${{ github.run_id }}
@@ -33,6 +40,7 @@ permissions:
 
 jobs:
   live-voice:
+    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'run-live-voice-acceptance' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -61,26 +69,28 @@ jobs:
 
       - name: Prepare the template
         env:
-          EVE_SPEC: ${{ inputs.eve }}
+          EVE_SOURCE: ${{ inputs.eve || 'published' }}
         run: |
           template="$RUNNER_TEMP/voice-template"
           cp -R apps/templates/eve-voice-template "$template"
-          if [ "$EVE_SPEC" = "branch" ]; then
+          if [ "$EVE_SOURCE" = "branch" ]; then
             pnpm --filter eve build
             mkdir -p "$RUNNER_TEMP/pack"
             pnpm --filter eve pack --pack-destination "$RUNNER_TEMP/pack"
-            EVE_SPEC="file:$(ls "$RUNNER_TEMP"/pack/*.tgz)"
+            node -e 'const f=process.argv[1];const p=JSON.parse(require("fs").readFileSync(f));p.dependencies.eve=process.argv[2];require("fs").writeFileSync(f,JSON.stringify(p,null,2))' "$template/package.json" "file:$(ls "$RUNNER_TEMP"/pack/*.tgz)"
+            (cd "$template" && pnpm install --no-frozen-lockfile)
+          else
+            (cd "$template" && pnpm install --frozen-lockfile)
           fi
-          node -e 'const f=process.argv[1];const p=JSON.parse(require("fs").readFileSync(f));p.dependencies.eve=process.argv[2];require("fs").writeFileSync(f,JSON.stringify(p,null,2))' "$template/package.json" "$EVE_SPEC"
-          (cd "$template" && pnpm install --no-frozen-lockfile)
+          node -e 'const p=require(process.argv[1]+"/node_modules/eve/package.json");console.log(`eve under test: ${p.name}@${p.version}`)' "$template"
           echo "TEMPLATE_DIR=$template" >> "$GITHUB_ENV"
 
       - name: Run acceptance
         env:
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
-          SCENARIOS: ${{ inputs.scenarios }}
-          RUNS: ${{ inputs.runs }}
-          PRICE: ${{ inputs.price-per-minute }}
+          SCENARIOS: ${{ inputs.scenarios || 'all' }}
+          RUNS: ${{ inputs.runs || '3' }}
+          PRICE: ${{ inputs.price-per-minute || '0.05' }}
         run: |
           node e2e/live-voice/run.mjs --template "$TEMPLATE_DIR" --scenarios "$SCENARIOS" \
             --runs "$RUNS" ${PRICE:+--price-per-minute "$PRICE"} --out "$RUNNER_TEMP/live-voice-results"
