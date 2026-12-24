@@ -1,0 +1,117 @@
+name: AppBoundry integration
+
+# eve's agent, produced as an AppBoundry artifact and run by AppBoundry's own host with the real AuthBoundry. AppBoundry
+# is built from its current main, not from a release, because the host's rules change there first; the daily run finds
+# such a change when nothing here moved. A missing prerequisite fails the job. It never skips a suite.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * *"
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/appboundry-integration.yml"
+      - ".nvmrc"
+      - "packages/eve/**"
+      - "packages/eve-appboundry/**"
+      - "packages/eve-catalog/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+
+concurrency:
+  group: appboundry-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # FeltKit's guest engine, a build input of the artifact (packages/eve-appboundry/README.md).
+  FELTKIT_VERSION: "0.6.14"
+  FELTKIT_ENGINE_SHA256: acca220b2b5b48089aa18d6cf3f3c5b759f000c9a33a1b07a3fe0e155b3a7871
+
+jobs:
+  appboundry:
+    name: appboundry (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lifecycle, host
+            suites: lifecycle host
+          - name: connections, provider trust
+            suites: connections provider-trust
+          - name: cancellation, definition
+            suites: cancellation definition
+
+    steps:
+      - name: Require read access to AppBoundry
+        env:
+          APPBOUNDRY_READ_TOKEN: ${{ secrets.APPBOUNDRY_READ_TOKEN }}
+        run: |
+          if [ -z "$APPBOUNDRY_READ_TOKEN" ]; then
+            echo "::error title=APPBOUNDRY_READ_TOKEN is not available::rkendel1/appboundry is private, so this job needs the repository secret APPBOUNDRY_READ_TOKEN: a fine-grained token with read-only Contents access to rkendel1/appboundry alone. GitHub gives no secrets to pull requests from forks; a maintainer can run them from a branch of this repository. Nothing was tested."
+            exit 1
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout AppBoundry's main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rkendel1/appboundry
+          ref: main
+          path: .appboundry
+          token: ${{ secrets.APPBOUNDRY_READ_TOKEN }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        uses: ./.github/actions/pnpm-install
+        with:
+          cache-key: appboundry
+          filters: |
+            @eve/appboundry...
+
+      - name: Build AppBoundry's CLI and host
+        working-directory: .appboundry
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts --filter '@appport/appboundry...'
+          pnpm exec tsc -b packages/appboundry
+          echo "AppBoundry $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build eve
+        run: pnpm exec turbo run build --filter=eve
+
+      - name: Fetch FeltKit's guest engine
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm pack "@feltdb/feltkit@$FELTKIT_VERSION" --silent
+          tar -xzf "feltdb-feltkit-$FELTKIT_VERSION.tgz" package/appboundry/engine.wasm
+          echo "$FELTKIT_ENGINE_SHA256  package/appboundry/engine.wasm" | sha256sum --check
+
+      - name: Run eve on AppBoundry's host
+        working-directory: packages/eve-appboundry
+        env:
+          APPBOUNDRY_CHECKOUT: ${{ github.workspace }}/.appboundry
+          EVE_APPBOUNDRY_ENGINE: ${{ runner.temp }}/package/appboundry/engine.wasm
+          EVE_APPBOUNDRY_REQUIRED: "1"
+          EVE_TELEMETRY_DISABLED: "1"
+          SUITES: ${{ matrix.suites }}
+        run: |
+          files=()
+          for suite in $SUITES; do files+=("test/$suite.test.mjs"); done
+          node --test --test-concurrency=1 --test-force-exit "${files[@]}"

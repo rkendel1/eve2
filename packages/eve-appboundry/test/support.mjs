@@ -8,17 +8,25 @@ export const PACKAGE = fileURLToPath(new URL("../", import.meta.url));
 export const fixture = (name) => join(PACKAGE, "fixtures", name);
 export const ENGINE = process.env.EVE_APPBOUNDRY_ENGINE;
 export const CHECKOUT = process.env.APPBOUNDRY_CHECKOUT;
-export const needsEngine =
-  ENGINE && existsSync(ENGINE)
-    ? false
-    : "set EVE_APPBOUNDRY_ENGINE to @feltdb/feltkit's appboundry/engine.wasm";
+
+const prerequisite = (met, reason) => {
+  if (met) return false;
+  if (process.env.EVE_APPBOUNDRY_REQUIRED === "1")
+    throw new Error(`The AppBoundry integration cannot run: ${reason}`);
+  return reason;
+};
+export const needsEngine = prerequisite(
+  ENGINE && existsSync(ENGINE),
+  "set EVE_APPBOUNDRY_ENGINE to @feltdb/feltkit's appboundry/engine.wasm",
+);
 export const needsAppBoundry =
   needsEngine ||
-  (CHECKOUT &&
-  existsSync(join(CHECKOUT, "packages/appboundry-host/dist/index.js")) &&
-  existsSync(join(CHECKOUT, "packages/appboundry/dist/bin.js"))
-    ? false
-    : "set APPBOUNDRY_CHECKOUT to a built rkendel1/appboundry checkout");
+  prerequisite(
+    CHECKOUT &&
+      existsSync(join(CHECKOUT, "packages/appboundry-host/dist/index.js")) &&
+      existsSync(join(CHECKOUT, "packages/appboundry/dist/bin.js")),
+    "set APPBOUNDRY_CHECKOUT to a built rkendel1/appboundry checkout",
+  );
 export const APPBOUNDRY_CLI = CHECKOUT ? join(CHECKOUT, "packages/appboundry/dist/bin.js") : null;
 
 const dirs = [];

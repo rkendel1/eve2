@@ -175,7 +175,10 @@ EVE_APPBOUNDRY_ENGINE=<engine.wasm> APPBOUNDRY_CHECKOUT=<appboundry> pnpm --filt
   host process, and the Northstar delivery on Managed FeltDB through an owner change, a blocked dependency, overdue
   and fulfillment, kept across a `SIGKILL`.
 
-Without those variables the suites that need them are skipped, naming the variable. eve's CI does not set them yet.
+Without those variables the suites that need them are skipped, naming the variable. With `EVE_APPBOUNDRY_REQUIRED=1`
+they fail instead. The "AppBoundry integration" workflow sets all three and runs the lifecycle, host, connections,
+provider-trust, cancellation and definition suites against AppBoundry's current main. `test/provider-trust.test.mjs`
+holds what the host must refuse: a provider that names another application or none, and plain HTTP without the opt-in.
 `test/measure-host.mjs` measures the production host path.
 
 ## Operating it on AppBoundry
