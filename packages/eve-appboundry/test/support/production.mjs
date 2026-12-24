@@ -61,7 +61,7 @@ export function scriptedModel() {
               tool_calls: [
                 {
                   index: 0,
-                  id: `call_${requests.length}`,
+                  id: /call id (\w+)/.exec(asked)?.[1] ?? `call_${requests.length}`,
                   type: "function",
                   function: { name, arguments: JSON.stringify(args) },
                 },
@@ -104,18 +104,24 @@ export function scriptedModel() {
   return { server, requests, gates };
 }
 
-export async function provider({ hang = new Set() } = {}) {
+export async function provider({ hang = new Set(), identity = "repo" } = {}) {
   const [
+    { AppPortError },
     { createApplication, defineCapability },
     { s },
     { createHttpBinding, createServer: createAppPortServer },
     { createNodeRequestListener },
   ] = await Promise.all(
-    ["@appport/core", "@appport/schema", "@appport/server", "@appport/server/node"].map(
-      hostDependency,
-    ),
+    [
+      "@appport/protocol",
+      "@appport/core",
+      "@appport/schema",
+      "@appport/server",
+      "@appport/server/node",
+    ].map(hostDependency),
   );
   const received = [];
+  const requests = [];
   const application = createApplication({
     application: { id: "repo", name: "Repository", version: "1.0.0" },
     capabilities: [
@@ -134,6 +140,7 @@ export async function provider({ hang = new Set() } = {}) {
             claimed: context.invocation?.claimed,
           });
           if (hang.has(input.number)) await new Promise(() => {});
+          if (input.number === 404) throw new AppPortError("NOT_FOUND", "There is no change 404.");
           return { number: input.number, merged: true };
         },
       }),
@@ -165,13 +172,17 @@ export async function provider({ hang = new Set() } = {}) {
   });
   const listener = createNodeRequestListener(createHttpBinding({ server: appport }));
   const url = await listen(
-    createServer((req, res) =>
-      req.headers.authorization !== `Bearer ${TOKEN}`
-        ? res.writeHead(401).end()
-        : listener(req, res),
-    ),
+    createServer((req, res) => {
+      const known = req.headers.authorization === `Bearer ${TOKEN}`;
+      requests.push({ path: req.url, credential: JSON.stringify(req.headers).includes(TOKEN) });
+      if (req.url === "/api/session" && identity !== null)
+        return res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ application: identity }));
+      return known ? listener(req, res) : res.writeHead(401).end();
+    }),
   );
-  return { url: `${url}/appport`, received };
+  return { url: `${url}/appport`, received, requests };
 }
 
 export const bindings = ({ modelUrl, providerUrl, capabilityTimeoutMs = 1_000 }) => ({
@@ -187,6 +198,7 @@ export const bindings = ({ modelUrl, providerUrl, capabilityTimeoutMs = 1_000 })
     version: 1,
     provider: { applicationId: "repo", url: providerUrl },
     credential: TOKEN,
+    insecureLoopback: true,
     grant: { id: `g-${i}` },
     timeoutMs: capabilityTimeoutMs,
   })),
@@ -248,6 +260,7 @@ export async function organization(applications) {
       agent: "agent:org-eve",
       checkCredential: authority.checkCredential,
       agentCredential: authority.agentCredential,
+      insecureLoopback: true,
     },
     assertion(application, person, claims = {}) {
       const now = Math.floor(Date.now() / 1000);

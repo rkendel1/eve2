@@ -2,33 +2,25 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { artifactOf, cleanup, hostModule, needsAppBoundry, scratch } from "./support.mjs";
 import {
-  artifactOf,
-  cleanup,
-  hostDependency,
-  hostModule,
-  needsAppBoundry,
-  scratch,
-} from "./support.mjs";
-import { answerArgs, deliverArgs, inProcessOperator, organization } from "./support/production.mjs";
+  answerArgs,
+  bindings,
+  closeServers,
+  deliverArgs,
+  inProcessOperator,
+  listen,
+  organization,
+  provider,
+} from "./support/production.mjs";
 
-const TOKEN = "provider-issued-consumer-token";
 const meetingsApp = { id: "app.meetings", type: "service", roles: ["member"] };
 const keepalive = setInterval(() => {}, 1 << 30);
-const servers = [];
 after(async () => {
   clearInterval(keepalive);
-  for (const server of servers) {
-    server.closeAllConnections();
-    await new Promise((r) => server.close(r));
-  }
+  await closeServers();
   cleanup();
 });
-const listen = async (server) => {
-  servers.push(server);
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  return `http://127.0.0.1:${server.address().port}`;
-};
 
 const text = (content) =>
   typeof content === "string" ? content : (content ?? []).map((part) => part.text ?? "").join("");
@@ -90,66 +82,6 @@ function scriptedModel() {
   return { server, requests };
 }
 
-async function provider() {
-  const [
-    { createApplication, defineCapability },
-    { s },
-    { createHttpBinding, createServer: createAppPortServer },
-    { createNodeRequestListener },
-  ] = await Promise.all(
-    ["@appport/core", "@appport/schema", "@appport/server", "@appport/server/node"].map(
-      hostDependency,
-    ),
-  );
-  const received = [];
-  const application = createApplication({
-    application: { id: "repo", name: "Repository", version: "1.0.0" },
-    capabilities: [
-      defineCapability({
-        name: "repo.changes.get",
-        version: 1,
-        input: s.object({ repository: s.string(), number: s.number() }),
-        output: s.object({ number: s.number(), merged: s.boolean() }),
-        authorization: [],
-        idempotency: "supported",
-        handler: async (input, context) => {
-          received.push({ capability: "repo.changes.get", key: context.idempotencyKey, input });
-          if (input.number === 13) await new Promise((r) => setTimeout(r, 5_000));
-          return { number: input.number, merged: true };
-        },
-      }),
-      defineCapability({
-        name: "repo.changes.publish",
-        version: 1,
-        input: s.object({ repository: s.string(), title: s.string() }),
-        output: s.object({ ok: s.boolean() }),
-        authorization: [],
-        idempotency: "supported",
-        handler: async (input, context) => (
-          received.push({ capability: "repo.changes.publish", key: context.idempotencyKey, input }),
-          { ok: true }
-        ),
-      }),
-    ],
-  });
-  const appport = createAppPortServer({
-    application,
-    authenticate: (request) =>
-      request.headers?.authorization === `Bearer ${TOKEN}`
-        ? { principal: { id: "org-eve", type: "application" } }
-        : {},
-  });
-  const listener = createNodeRequestListener(createHttpBinding({ server: appport }));
-  const url = await listen(
-    createServer((req, res) =>
-      req.headers.authorization !== `Bearer ${TOKEN}`
-        ? res.writeHead(401).end()
-        : listener(req, res),
-    ),
-  );
-  return { url: `${url}/appport`, received };
-}
-
 describe(
   "the produced artifact on AppBoundry's production host",
   { skip: needsAppBoundry, timeout: 900_000 },
@@ -169,21 +101,7 @@ describe(
         stateDir: state,
         jobIntervalMs: 0,
         agentIdleMs: 60_000,
-        modelBinding: {
-          provider: "scripted",
-          protocol: "openai-compatible",
-          model: "org-model",
-          endpoint: `${modelUrl}/v1`,
-          allowedHosts: ["127.0.0.1"],
-        },
-        capabilityBindings: ["repo.changes.get", "repo.changes.publish"].map((capability, i) => ({
-          capability,
-          version: 1,
-          provider: { applicationId: "repo", url: repo.url },
-          credential: TOKEN,
-          grant: { id: `g-${i}` },
-          timeoutMs: 1_000,
-        })),
+        ...bindings({ modelUrl, providerUrl: repo.url }),
       });
     const call = async (fn, args, principal = meetingsApp) =>
       host.call(fn, args, { principal, via: "eve-appboundry test" });
@@ -203,7 +121,7 @@ describe(
       artifact = await host.loadArtifact((await artifactOf("minimal-agent")).path);
       model = scriptedModel();
       modelUrl = await listen(model.server);
-      repo = await provider();
+      repo = await provider({ hang: new Set([13]) });
       state = join(scratch(), "state");
       org = await organization({ meetings: ["repo.changes.get", "repo.changes.publish"] });
       await org.grant("user:alice", ["repo.changes.get", "repo.changes.publish"]);
