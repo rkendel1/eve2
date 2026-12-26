@@ -1882,8 +1882,8 @@ importers:
         specifier: 1.2.1
         version: 1.2.1
       '@feltdb/core':
-        specifier: 0.27.0
-        version: 0.27.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.28.0
+        version: 0.28.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       ai:
         specifier: ^7.0.172
         version: 7.0.172(zod@4.6.7)
@@ -2374,8 +2374,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@feltdb/core':
-        specifier: 0.27.0
-        version: 0.27.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.28.0
+        version: 0.28.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -3855,8 +3855,8 @@ packages:
       react-router-dom:
         optional: true
 
-  '@feltdb/core@0.27.0':
-    resolution: {integrity: sha512-HvGr3mRI1/V6Lwndz6GnMZybk48uIUGcm+JSeMgu8JZ/k5r5GBlVnZ5ubtuRD4uLoJceAqIeJjMX1Q3ZB8p6WQ==}
+  '@feltdb/core@0.28.0':
+    resolution: {integrity: sha512-ry9xk355HOG586pfScXJpwHKPKXebkv7uQZ0PHYr6uGTdPqSRAe++xuOPXgjVvyX9CDmYGnMmK27soh4Nmd+/Q==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -17367,7 +17367,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@feltdb/core@0.27.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@feltdb/core@0.28.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
