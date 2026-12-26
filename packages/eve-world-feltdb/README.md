@@ -14,7 +14,7 @@ Published as `@appport/eve-world-feltdb`, the same name it has in this workspace
 | Requires       | Range              |
 | -------------- | ------------------ |
 | Node.js        | 26 or later        |
-| `@feltdb/core` | `>=0.27.0 <0.28.0` |
+| `@feltdb/core` | `>=0.27.0 <0.29.0` |
 | `eve`          | not a dependency   |
 
 It does not depend on `eve` or FeltKit, and FeltDB does not depend on it.
