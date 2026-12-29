@@ -4,9 +4,9 @@
   "description": "Gate proof: an independently running AppPort application that provides books.invoices.create and books.invoices.void.",
   "type": "module",
   "dependencies": {
-    "@appport/core": "1.15.1",
+    "@appport/core": "1.17.0",
     "@appport/protocol": "1.9.1",
     "@appport/schema": "1.2.4",
-    "@appport/server": "1.5.3"
+    "@appport/server": "1.6.1"
   }
 }
